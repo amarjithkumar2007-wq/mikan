@@ -15,11 +15,66 @@ uv run pytest -q
 ```
 
 The tests need no GPU. Tests that use prepared data skip themselves until you run the data scripts
-(`mikan.data.banking77`, `mikan.data.massive`).
+(`mikan.data.banking77`, `mikan.data.massive`). Every command has `--help` for its full list of flags.
 
-GPU work runs on your own accounts: Kaggle (`mikan.train.kaggle_job`, private datasets and kernels under your
-Kaggle username) or Modal (`mikan.intake.modal_predict`). Teacher labels for both tasks are already published, so
-you can train students without re-running a teacher: see [mikan-research on Hugging Face](https://huggingface.co/mikan-research).
+## Reproduce a published result (no GPU)
+
+The teacher's and students' predictions are published, so the evaluation runs on a laptop in a few minutes:
+
+```bash
+uv run python -m mikan.data.banking77 --out data/banking77 --fewshot-per-label 10
+uvx --from huggingface_hub hf download mikan-research/banking77-distill --repo-type dataset \
+    teacher/golden_preds.jsonl students/sft-qwen3-0.6b-teacher-full/golden_preds.jsonl \
+    --local-dir downloads/banking77-distill
+uv run mikan-eval report --task tasks/banking77.yaml --gold data/banking77/golden.jsonl \
+    --a downloads/banking77-distill/teacher/golden_preds.jsonl --a-name teacher \
+    --b downloads/banking77-distill/students/sft-qwen3-0.6b-teacher-full/golden_preds.jsonl --b-name student \
+    --out reports/getting-started
+```
+
+The first line printed is the decision (`PASS: accuracy teacher - student = 0.06 pts, CI [-0.81, 0.94], delta =
+2.00`); `report.md` in the output folder has the full report.
+
+## Training a student
+
+Everything runs on one 16 GB GPU (a free Kaggle or Colab T4 is enough for Qwen3 0.6B / 1.7B / 4B). On the GPU
+machine install the extras next to the repo: `pip install -e . unsloth` for training, `pip install -e . vllm==0.13.0`
+for teacher labelling. Published teacher labels (`teacher/` in the
+[Hugging Face datasets](https://huggingface.co/mikan-research)) let you skip labelling.
+
+```bash
+# teacher labels (pilot on val first; --tp 2 --dtype float16 for two T4s)
+python -m mikan.intake.vllm_predict --model <teacher> --data data/massive --splits pilot --retrieved 8 --out runs/my-teacher
+# LoRA SFT on teacher labels; the best val epoch is kept in best_adapter/ and predicts golden once
+python -m mikan.train.sft --data data --task massive --teacher-dir massive-teacher \
+    --model Qwen/Qwen3-1.7B --targets teacher --out runs/sft-1.7b
+# GRPO for structured outputs, continuing the SFT adapter (kept only if it helps on val)
+python -m mikan.train.grpo --data data --task massive --teacher-dir massive-teacher \
+    --model Qwen/Qwen3-1.7B --adapter runs/sft-1.7b/best_adapter --out runs/grpo-1.7b
+# evaluate against the teacher
+uv run mikan-eval report --task tasks/massive.yaml --gold data/massive/golden.jsonl \
+    --a runs/my-teacher/golden_preds.jsonl --b runs/grpo-1.7b/golden_preds.jsonl --out reports/grpo-1.7b
+```
+
+`mikan.train.kaggle_job push|status|pull` runs a grid of these (a JSON list in `configs/`) on a private Kaggle
+T4 x2 kernel on your own account. On a T4 use fp16 only, and `--batch 16 --eval-batch 16` for 4B.
+
+## Adding a task
+
+Open a "New task" issue first so the margin can be agreed before any runs. A task needs:
+
+1. **A narrow, checkable output** (a label, extracted fields, or JSON against a schema), a **verified test set**
+   (ground truth or human-checked, never teacher outputs) and a licence that allows sharing derived labels.
+2. **`mikan/data/<task>.py`**, following `banking77.py` (labels) or `massive.py` (frames): download the source and
+   record its URL and SHA-256 in `manifest.json`; write `train`, `val`, `fewshot` and `golden` as JSON Lines
+   `{"id", "text", "label"}` (frames add `"frame"`) plus the label list; remove train/val items that appear in
+   golden; use a fixed seed.
+3. **`tasks/<task>.yaml`**, written before any outputs exist. Check power first:
+   `uv run mikan-eval power --n <golden size> --disagreement <guess> --delta <δ>`. Copy `tasks/banking77.yaml`
+   (labels) or `tasks/massive.yaml` (frames) and set the metric and `delta`.
+4. **A checker** for valid and correct outputs: exact label match, or `mikan/frames.py` for frames (also the GRPO
+   reward). Teacher prompts are in `mikan/prompts.py`, the student prompt in `mikan/train/examples.py`.
+5. **Tests** for split sizes, leakage removal, the checker and config loading, skipping when data is absent.
 
 ## Ground rules that keep results trustworthy
 
@@ -36,23 +91,29 @@ These are what make a Mikan result mean something. PRs that break them will be a
 
 ## Ways to contribute
 
-- **A new task.** Add `mikan/data/<task>.py` (download, splits, leakage checks, `manifest.json`), a pre-registered
-  `tasks/<task>.yaml` (check power first: `uv run mikan-eval power --n <golden size> --disagreement <guess> --delta <δ>`),
-  and tests. Structured-output tasks can reuse `mikan/frames.py` or add a checker of their own. Open a
-  "New task" issue first so the margin can be agreed before any runs.
+- **A new task:** see "Adding a task" above.
 - **A result.** Train or evaluate a student and share the `report.md` / `report.json` from `mikan-eval report` or
   `mikan.eval.sweep`, plus the run config. Use the "Result report" issue template.
-- **Models and data.** Adapters and datasets live in the Hugging Face organization; open a discussion or pull
-  request on the relevant repo for card fixes, or link new artifacts from a result issue.
+- **Models and data.** Adapters and datasets live in the [Hugging Face organization](https://huggingface.co/mikan-research);
+  open a discussion there for card fixes, or link new artifacts from a result issue.
 - **Code.** Bug fixes, faster training, quantization and serving, and evaluation tooling.
+
+## Picking up an issue
+
+- Comment on the issue to claim it, with a line on how you plan to do it, and wait until it is assigned to you.
+  Assigned issues are taken; please pick another one rather than opening a competing PR.
+- Open a draft PR or post an update within 7 days of being assigned. If nothing appears, the issue is
+  unassigned and free for someone else.
+- If two PRs arrive for the same issue anyway, the first one that meets the issue's "Done when" is taken.
 
 ## Pull requests
 
-- Keep each PR to one change, with tests for new behaviour. `uv run pytest -q` must pass.
+- Link the issue the PR closes (`Closes #N`).
+- Keep each PR to one change, with tests for new behaviour. `uv run pytest -q` must pass; CI runs it on every PR.
 - Commit messages are one line, imperative, and describe the change ("Add MASSIVE frames task", "Fix eval ...").
 - Don't commit datasets, model weights, runs or reports; they are git-ignored and belong on Hugging Face.
 - Don't commit credentials (Kaggle, Modal or Hugging Face tokens) or any personal data.
-- Docs live in `docs/` (start at `docs/README.md`); update them when behaviour changes.
+- Update this guide or a command's `--help` text when behaviour changes.
 
 ## Code of conduct
 

@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/assets/logo.svg" alt="Mikan logo: a large mandarin beside a small one" width="128" height="128"></p>
+<p align="center"><img src=".github/assets/logo.svg" alt="Mikan logo: a large mandarin beside a small one" width="128" height="128"></p>
 
 <h1 align="center">Mikan</h1>
 
@@ -23,16 +23,9 @@ uv sync
 uv run pytest -q
 ```
 
-Evaluation runs on a laptop; training runs on a single 16 GB GPU such as a free Kaggle or Colab T4. To reproduce a
-published result without a GPU, follow [getting started](docs/getting-started.md).
-
-## Documentation
-
-- [Getting started](docs/getting-started.md): reproduce a published result in a few minutes
-- [Training](docs/training.md): label data with a teacher and train small models
-- [Adding a task](docs/adding-a-task.md): bring your own task and evaluation
-- [Reference](docs/reference.md): commands, configs and file formats
-- [Evaluation method](docs/evaluation.md) and [pipeline](docs/pipeline.md): how and why it works
+Evaluation runs on a laptop; training runs on a single 16 GB GPU such as a free Kaggle or Colab T4. The
+[contributing guide](CONTRIBUTING.md) shows how to reproduce a published result without a GPU, train a student and
+add a task.
 
 ## Get involved
 
