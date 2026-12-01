@@ -16,6 +16,8 @@ uv run pytest -q
 
 The tests need no GPU. Tests that use prepared data skip themselves until you run the data scripts
 (`mikan.data.banking77`, `mikan.data.massive`). Every command has `--help` for its full list of flags.
+[docs/reference.md](docs/reference.md) lists the commands, file formats, task-config keys, scoring rules and
+code layout.
 
 ## Reproduce a published result (no GPU)
 
@@ -76,9 +78,13 @@ Open a "New task" issue first so the margin can be agreed before any runs. A tas
    reward). Teacher prompts are in `mikan/prompts.py`, the student prompt in `mikan/train/examples.py`.
 5. **Tests** for split sizes, leakage removal, the checker and config loading, skipping when data is absent.
 
+The record formats, config keys and scoring rules are in [docs/reference.md](docs/reference.md).
+
 ## Ground rules that keep results trustworthy
 
-These are what make a Mikan result mean something. PRs that break them will be asked to change.
+These are what make a Mikan result mean something. PRs that break them will be asked to change. The method behind
+them (non-inferiority, the paired bootstrap, power and what a report contains) is in
+[docs/evaluation.md](docs/evaluation.md).
 
 1. **Pre-register before you look.** A task's margin and primary metric live in `tasks/<task>.yaml` and are fixed
    before any teacher or student output exists. Never change them after seeing results; reports record the
