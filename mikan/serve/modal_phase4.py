@@ -7,6 +7,8 @@ Run from the repo root in module mode (plan fixed in ``configs/phase4.json``):
     uv run modal run -m mikan.serve.modal_phase4 --step eval --split val
     uv run modal run -m mikan.serve.modal_phase4 --step eval --split golden --variants w4a16,bf16
     uv run modal run -m mikan.serve.modal_phase4 --step bench --systems student:banking77-qwen3-0.6b,teacher:banking77
+    uv run modal run -m mikan.serve.modal_phase4 --step gguf-convert        # merged bf16 -> GGUF Q4_K_M
+    uv run modal run -m mikan.serve.modal_phase4 --step gguf-eval --split val    # CPU, 2 vCPU per container
 
 ``--only`` limits a step to some students. Quantized and merged models live in the ``mikan-models``
 Volume; predictions go to ``runs/phase4/<student>-<variant>/`` and benchmarks to ``runs/phase4/bench/``.
@@ -38,6 +40,19 @@ quant_image = (
     .uv_pip_install("llmcompressor==0.8.1", "compressed-tensors==0.12.2", "transformers==4.56.2",
                     "torch==2.8.0", "accelerate==1.10.1", "peft==0.22.0")
     .env({"HF_XET_HIGH_PERFORMANCE": "1"})
+    .add_local_python_source("mikan")
+)
+LLAMA_CPP_COMMIT = "f5e6915c28f10330885fcb9243a93ae98d3115ab"  # bundled by llama-cpp-python 0.3.38
+LLAMA_CPP_WHEEL = ("https://github.com/abetlen/llama-cpp-python/releases/download/v0.3.38/"
+                   "llama_cpp_python-0.3.38-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl")
+gguf_image = (
+    modal.Image.debian_slim(python_version="3.12")
+    .apt_install("git", "libgomp1")
+    .run_commands("git clone --filter=blob:none https://github.com/ggml-org/llama.cpp /opt/llama.cpp",
+                  f"cd /opt/llama.cpp && git checkout {LLAMA_CPP_COMMIT}")
+    .uv_pip_install("torch==2.8.0", index_url="https://download.pytorch.org/whl/cpu")
+    .uv_pip_install("transformers==4.57.3", "sentencepiece", "protobuf", "/opt/llama.cpp/gguf-py",
+                    f"llama-cpp-python @ {LLAMA_CPP_WHEEL}")
     .add_local_python_source("mikan")
 )
 app = modal.App("mikan-phase4")
@@ -110,6 +125,47 @@ def evaluate(model_dir: str, system: str, texts: list[str], constraint: dict | N
     constraint = constraint or {}
     return predict(model_dir, system, texts, constraint.get("choice"), json_schema=constraint.get("json"),
                    max_model_len=1024, max_tokens=max_tokens)
+
+
+@app.function(image=gguf_image, cpu=4, memory=16384, volumes=volumes, timeout=60 * 60)
+def gguf_convert(name: str, system: str, texts: list[str]) -> dict:
+    """Merged bf16 -> GGUF bf16 -> Q4_K_M; checks the hand-rendered prompt against the tokenizer first."""
+    import ctypes
+    import hashlib
+    import importlib.metadata as md
+    import os
+    import subprocess
+
+    import llama_cpp
+    from transformers import AutoTokenizer
+
+    from mikan.serve.gguf import check_render
+
+    models.reload()
+    src = f"/models/{name}-bf16"
+    check_render(AutoTokenizer.from_pretrained(src), system, texts)
+    f16, q4 = f"/tmp/{name}-bf16.gguf", f"/models/{name}-Q4_K_M.gguf"
+    t0 = time.time()
+    subprocess.run(["python", "/opt/llama.cpp/convert_hf_to_gguf.py", src, "--outtype", "bf16", "--outfile", f16],
+                   check=True)
+    params = llama_cpp.llama_model_quantize_default_params()
+    params.ftype = llama_cpp.LLAMA_FTYPE_MOSTLY_Q4_K_M
+    params.nthread = 4
+    rc = llama_cpp.llama_model_quantize(f16.encode(), q4.encode(), ctypes.byref(params))
+    if rc != 0:
+        raise RuntimeError(f"llama_model_quantize returned {rc}")
+    models.commit()
+    sha = hashlib.sha256(open(q4, "rb").read()).hexdigest()
+    return {"name": name, "llama_cpp_commit": LLAMA_CPP_COMMIT, "llama_cpp_python": md.version("llama-cpp-python"),
+            "quant": "Q4_K_M", "bf16_gguf_bytes": os.path.getsize(f16), "q4_k_m_bytes": os.path.getsize(q4),
+            "q4_k_m_sha256": sha, "prompt_render_checked": len(texts), "seconds": time.time() - t0}
+
+
+@app.function(image=gguf_image, cpu=2, memory=4096, volumes=volumes, timeout=60 * 60)
+def gguf_predict(model_path: str, system: str, texts: list[str], constraint: dict | None, max_tokens: int) -> dict:
+    from mikan.serve.gguf import load, predict
+
+    return predict(load(model_path, threads=2), system, texts, constraint, max_tokens)
 
 
 def _bench(gpu: str, model: str, system, texts: list[str], constraint: dict | None, max_tokens: int,
@@ -214,6 +270,44 @@ def main(step: str, only: str = "", split: str = "smoke", variants: str = "w4a16
             score = write_run(plan.run_dir(name, v, out), split, req["rows"], preds, meta)
             print(f"{name:>26} {v:>10} {split}: n={len(preds)} score vs gold {score:.4f} "
                   f"(generate {res['gen_seconds']:.0f}s)", flush=True)
+
+    elif step == "gguf-convert":
+        (out / "gguf").mkdir(parents=True, exist_ok=True)
+        calls = []
+        for name in _students(cfg, only):
+            texts = [t for sp in ("val", "golden") for t in plan.student_request(cfg, name, sp)["texts"]]
+            system = plan.student_request(cfg, name, "smoke")["system"]
+            calls.append((name, gguf_convert.spawn(name, system, texts)))
+        for name, call in calls:
+            meta = call.get()
+            (out / "gguf" / f"{name}.json").write_text(json.dumps(meta, indent=2) + "\n")
+            print(f"{name}: Q4_K_M {meta['q4_k_m_bytes'] / 1e9:.2f} GB (bf16 GGUF {meta['bf16_gguf_bytes'] / 1e9:.2f} GB), "
+                  f"prompt rendering checked on {meta['prompt_render_checked']} texts", flush=True)
+
+    elif step == "gguf-eval":
+        v, chunk = "q4_k_m", 100
+        calls = []
+        for name in _students(cfg, only):
+            plan.check_eval_allowed(name, v, split, out, force)
+            req = plan.student_request(cfg, name, split)
+            path = f"/models/{name}-Q4_K_M.gguf"
+            parts = [gguf_predict.spawn(path, req["system"], req["texts"][i:i + chunk], req["constraint"],
+                                        req["max_tokens"]) for i in range(0, len(req["texts"]), chunk)]
+            calls.append((name, req, parts))
+        for name, req, parts in calls:
+            kind = task_kind(plan.REPO / cfg["tasks"][cfg["students"][name]["task"]]["data"])
+            res = [p.get() for p in parts]
+            raw = [x for r in res for x in r["preds"]]
+            secs = [x for r in res for x in r["seconds"]]
+            preds = [postprocess(p, first_line=kind != "frames") for p in raw]
+            meta = {"student": name, "variant": v, "engine": "llama-cpp-python 0.3.38 (CPU)", "cpu": 2,
+                    "threads": 2, "gguf": json.loads((out / "gguf" / f"{name}.json").read_text()),
+                    "seconds_per_request_p50": plan.percentile(secs, 50),
+                    "seconds_per_request_p95": plan.percentile(secs, 95),
+                    "seconds_per_request_mean": sum(secs) / len(secs)}
+            score = write_run(plan.run_dir(name, v, out), split, req["rows"], preds, meta)
+            print(f"{name:>26} {v} {split}: n={len(preds)} score vs gold {score:.4f}, "
+                  f"p50 {meta['seconds_per_request_p50']:.2f}s per request on 2 vCPU", flush=True)
 
     elif step == "bench":
         b = cfg["benchmark"]

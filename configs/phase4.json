@@ -58,6 +58,19 @@
     "max_tokens": {"labels": 24, "frames": 96},
     "comparisons": ["w4a16 vs teacher (decision, task delta)", "w4a16 vs original adapter golden predictions", "bf16 vs original adapter"]
   },
+  "gguf": {
+    "_comment": "Added 2026-12-01 before any GGUF model predicted val or golden.",
+    "students": "the same three students, from the same merged bf16 models as the w4a16 variant",
+    "llama_cpp_commit": "f5e6915c28f10330885fcb9243a93ae98d3115ab",
+    "llama_cpp_python": "0.3.38, manylinux x86_64 wheel from the GitHub release (bundles the commit above)",
+    "convert": "convert_hf_to_gguf.py at that commit, --outtype bf16",
+    "quant": "Q4_K_M via llama_model_quantize, default parameters",
+    "variant": "q4_k_m",
+    "decoding": "greedy; grammar-constrained (GBNF alternation of the labels, or LlamaGrammar.from_json_schema of the frame schema); prompt = the training chat template, thinking off, checked against the HF tokenizer's rendering; max_tokens as in evaluation",
+    "hardware": "Modal CPU containers with 2 vCPUs (like a free Hugging Face Space), n_threads 2; seconds per request recorded",
+    "order": "val, then golden once",
+    "comparisons": ["q4_k_m vs teacher (decision, task delta)", "q4_k_m vs original adapter", "q4_k_m vs w4a16"]
+  },
   "benchmark": {
     "server": "vllm serve (OpenAI-compatible), prefix caching, CUDA graphs, --generation-config vllm, called on localhost",
     "gpus": {"student": "L4", "teacher": "L40S"},

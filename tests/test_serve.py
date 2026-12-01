@@ -1,5 +1,6 @@
 import json
 import math
+from pathlib import Path
 
 import pytest
 
@@ -14,7 +15,7 @@ needs_data = pytest.mark.skipif(not HAVE_DATA, reason="prepared data and teacher
 
 def test_config_names_known_variants_and_pinned_adapters():
     assert CFG["evaluation"]["decision_variant"] in plan.VARIANTS
-    assert set(CFG["evaluation"]["variants"]) == set(plan.VARIANTS)
+    assert set(CFG["evaluation"]["variants"]) | {CFG["gguf"]["variant"]} == set(plan.VARIANTS)
     for s in CFG["students"].values():
         assert s["task"] in CFG["tasks"] and len(s["revision"]) == 40
 
@@ -86,3 +87,58 @@ def test_teacher_prompt_matches_the_labelling_run():
     assert isinstance(m["system"], list) and len(m["system"]) == 50 and "json" in m["constraint"]
     s = plan.student_request(CFG, "massive-qwen3-0.6b-grpo", "smoke")
     assert s["max_tokens"] == 96 and isinstance(s["system"], str)
+
+
+def test_gguf_prompt_and_label_grammar():
+    from mikan.serve.gguf import labels_gbnf, render
+
+    assert render("S", "hi") == ("<|im_start|>system\nS<|im_end|>\n<|im_start|>user\nhi<|im_end|>\n"
+                                 "<|im_start|>assistant\n<think>\n\n</think>\n\n")
+    assert labels_gbnf(["a_b", 'say "x"', "back\\slash"]) == 'root ::= "a_b" | "say \\"x\\"" | "back\\\\slash"\n'
+    plan.check_eval_allowed("x", "q4_k_m", "val", Path("/nonexistent"))
+
+
+def _space_module():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("mikan_demo", plan.REPO / "spaces" / "demo" / "mikan_demo.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_space_matches_the_evaluated_prompt_grammar_and_schema():
+    from mikan.frames import json_schema
+    from mikan.serve import gguf
+    from mikan.train.examples import STUDENT_FRAMES_SYSTEM, STUDENT_SYSTEM
+
+    d = _space_module()
+    assert d.BANKING_SYSTEM == STUDENT_SYSTEM and d.FRAMES_SYSTEM == STUDENT_FRAMES_SYSTEM
+    for s, t in [("sys", "wake me at 9"), (STUDENT_SYSTEM, 'a "quoted" text')]:
+        assert d.render(s, t) == gguf.render(s, t)
+    assert d.labels_gbnf(["a", 'b"c']) == gguf.labels_gbnf(["a", 'b"c'])
+    assert d.frame_schema(["i1", "i2"], ["t1"]) == json_schema(["i1", "i2"], ["t1"])
+
+
+def test_space_highlight():
+    d = _space_module()
+    text = "Wake me at nine am on friday"
+    out = d.highlight(text, [{"type": "time", "value": "nine am"}, {"type": "date", "value": "friday"},
+                             {"type": "x", "value": "not there"}])
+    assert "".join(s for s, _ in out) == text
+    assert [(s, t) for s, t in out if t] == [("nine am", "time"), ("friday", "date")]
+    assert d.parse_frame('{"intent": "a", "slots": []}') == {"intent": "a", "slots": []}
+    assert d.parse_frame("nope") is None
+
+
+def test_space_build_splits_the_prompt_around_the_input():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("space_build", plan.REPO / "spaces" / "demo" / "build.py")
+    build = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build)
+    from mikan.serve import gguf
+
+    for system in (build.d.FRAMES_SYSTEM, build.d.BANKING_SYSTEM):
+        pre, post = build.around(system)
+        assert pre + "turn on the lights" + post == gguf.render(system, "turn on the lights")

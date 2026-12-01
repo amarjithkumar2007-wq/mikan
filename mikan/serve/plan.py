@@ -16,7 +16,7 @@ from ..train.examples import SYSTEMS, attach_frame_targets, attach_targets, nest
 REPO = Path(__file__).resolve().parents[2]
 CONFIG = REPO / "configs" / "phase4.json"
 OUT = REPO / "runs" / "phase4"
-VARIANTS = ("w4a16", "w4a16-free", "bf16")
+VARIANTS = ("w4a16", "w4a16-free", "bf16", "q4_k_m")
 VAL_ONLY = {"w4a16-free"}
 
 
