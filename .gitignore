@@ -10,6 +10,7 @@ build/
 /data/
 /runs/
 /reports/
+/downloads/
 
 # local-only project notes
 /CLAUDE.md
@@ -17,12 +18,5 @@ build/
 # local build artefacts (Kaggle bundles)
 /build/
 
-# local-only planning notes (roadmap, risks, setup, budget)
-/notes/
-/downloads/
-
-# Hugging Face publishing, demo Space source and long-form docs stay local
-/mikan/publish_hf.py
-/spaces/
-/docs/
-/tests/test_demo_space.py
+# everything that stays on this machine (notes, publishing tools, build outputs)
+/local/
