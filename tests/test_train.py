@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from mikan.train import kaggle_job
-from mikan.train.examples import STUDENT_SYSTEM, attach_targets, nested_subset, student_messages
+from mikan.train.examples import STUDENT_SYSTEM, attach_targets, end_of_turn, nested_subset, student_messages
 from mikan.train.kaggle_runner import to_flags
 
 REPO = Path(__file__).resolve().parents[1]
@@ -149,3 +149,32 @@ def test_postprocess_matches_reward_for_frames():
     assert parse(postprocess(multi, first_line=False)) is not None   # frames: whole output, as the reward sees it
     assert parse(postprocess(multi, first_line=True)) is None        # the old first-line rule would cut it
     assert postprocess("  card_arrival \nextra", first_line=True) == "card_arrival"  # labels unchanged
+
+
+class _FakeTokenizer:
+    """Mimics ``apply_chat_template`` for a template with a fixed end-of-turn string."""
+
+    def __init__(self, role_open, role_close):
+        self.role_open, self.role_close = role_open, role_close
+
+    def apply_chat_template(self, messages, tokenize=False, **kwargs):
+        return "".join(self.role_open(m["role"]) + m["content"] + self.role_close for m in messages)
+
+
+def test_end_of_turn_follows_the_chat_template():
+    qwen = _FakeTokenizer(lambda r: f"<|im_start|>{r}\n", "<|im_end|>\n")
+    gemma = _FakeTokenizer(lambda r: f"<start_of_turn>{'model' if r == 'assistant' else r}\n", "<end_of_turn>\n")
+    assert end_of_turn(qwen) == "<|im_end|>"  # what SFT used to hard-code
+    assert end_of_turn(gemma) == "<end_of_turn>"
+    assert end_of_turn(qwen, enable_thinking=False) == "<|im_end|>"
+    with pytest.raises(ValueError):
+        end_of_turn(_FakeTokenizer(lambda r: "", ""))
+
+
+def test_end_of_turn_raises_when_the_marker_is_not_rendered():
+    class Drops:
+        def apply_chat_template(self, messages, tokenize=False, **kwargs):
+            return "<|im_start|>user\nu<|im_end|>\n"  # drops the assistant message
+
+    with pytest.raises(ValueError, match="exactly once"):
+        end_of_turn(Drops())
