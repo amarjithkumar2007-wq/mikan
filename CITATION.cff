@@ -6,8 +6,8 @@ authors:
   - name: "Mikan Research"
     email: mikan.research@gmail.com
     website: "https://huggingface.co/mikan-research"
-version: 0.1.0
-date-released: 2026-11-29
+version: 0.2.0
+date-released: 2026-12-01
 license: Apache-2.0
 repository-code: "https://github.com/mikan-research/mikan"
 url: "https://huggingface.co/mikan-research"
