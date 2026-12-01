@@ -61,6 +61,12 @@ uv run mikan-eval report --task tasks/massive.yaml --gold data/massive/golden.js
 `mikan.train.kaggle_job push|status|pull` runs a grid of these (a JSON list in `configs/`) on a private Kaggle
 T4 x2 kernel on your own account. On a T4 use fp16 only, and `--batch 16 --eval-batch 16` for 4B.
 
+**Students from other model families.** The published students are Qwen3, but SFT takes the end-of-turn token the
+student learns to emit from the model's own chat template (`end_of_turn` in `mikan/train/examples.py`), so it
+matches the token generation stops on. Two limits remain: the template must accept a system message, which every
+student prompt starts with (Gemma 3, Llama 3.2 and SmolLM2 do; Gemma 2 does not), and GGUF evaluation in
+`mikan/serve/gguf.py` still writes Qwen3's prompt format by hand (#10).
+
 ## Adding a task
 
 Open a "New task" issue first so the margin can be agreed before any runs. A task needs:
