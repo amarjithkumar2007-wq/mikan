@@ -58,6 +58,28 @@ def seeded_order(rows: list[dict], seed: int = 0) -> list[dict]:
     return order
 
 
+_MARKER = "\u241fMIKAN-MARKER\u241f"
+
+
+def end_of_turn(tok, **template_kwargs) -> str:
+    """What the tokenizer's chat template writes after an assistant message, e.g. ``<|im_end|>`` for Qwen.
+
+    Renders a conversation that ends in an assistant message containing a marker and returns the text after
+    the marker, without trailing whitespace (the newline some templates add between turns is not part of the
+    stop token). ``template_kwargs`` go to ``apply_chat_template`` (e.g. ``enable_thinking=False``).
+    """
+    text = tok.apply_chat_template(
+        [{"role": "user", "content": "u"}, {"role": "assistant", "content": _MARKER}],
+        tokenize=False, **template_kwargs,
+    )
+    if text.count(_MARKER) != 1:
+        raise ValueError("the chat template did not render the assistant message exactly once")
+    suffix = text.split(_MARKER, 1)[1].rstrip()
+    if not suffix:
+        raise ValueError("the chat template writes nothing after an assistant message")
+    return suffix
+
+
 def nested_subset(rows: list[dict], n: int, seed: int = 0) -> list[dict]:
     """First ``n`` rows of one seeded shuffle, so smaller subsets are contained in larger ones."""
     if n <= 0 or n >= len(rows):
