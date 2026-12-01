@@ -82,7 +82,7 @@ def quantize(name: str, base: str, adapter: str, revision: str, kind: str, calib
     from peft import PeftModel
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
-    from mikan.train.examples import student_messages
+    from mikan.train.examples import end_of_turn, student_messages
 
     t0 = time.time()
     tok = AutoTokenizer.from_pretrained(adapter, revision=revision)  # carries the training chat template
@@ -93,8 +93,9 @@ def quantize(name: str, base: str, adapter: str, revision: str, kind: str, calib
     tok.save_pretrained(merged)
     t_merge = time.time() - t0
 
+    stop = end_of_turn(tok, enable_thinking=False)
     texts = [tok.apply_chat_template(student_messages(text, kind), tokenize=False, add_generation_prompt=True,
-                                     enable_thinking=False) + target + "<|im_end|>" for text, target in calib]
+                                     enable_thinking=False) + target + stop for text, target in calib]
     ds = Dataset.from_dict({"text": texts}).map(
         lambda s: tok(s["text"], add_special_tokens=False, truncation=True, max_length=max_seq_len),
         remove_columns=["text"])

@@ -20,6 +20,7 @@ import time
 from pathlib import Path
 
 from ..intake.runs import write_run
+from .examples import end_of_turn as template_end_of_turn
 from .examples import load_task, nested_subset, student_messages
 from .gen import greedy
 
@@ -79,7 +80,7 @@ def main(argv: list[str] | None = None) -> int:
         use_gradient_checkpointing="unsloth",
         random_state=args.seed,
     )
-    end_of_turn = "<|im_end|>"
+    end_of_turn = template_end_of_turn(tok, enable_thinking=False)
 
     def prompt_text(text: str) -> str:
         # Same template vLLM applies at inference (Qwen3 with thinking disabled).
