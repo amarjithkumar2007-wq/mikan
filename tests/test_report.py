@@ -5,6 +5,7 @@ import pytest
 
 from mikan.eval.cli import main
 from mikan.eval.data import align, load_labels
+from mikan.eval.power import analytic_power, min_detectable_margin, required_n, simulated_power
 from mikan.eval.synthetic import make_paired
 from mikan.tasks import TaskConfig
 
@@ -93,3 +94,29 @@ def test_cli_power(capsys):
     assert main(["power", "--n", "3080", "--disagreement", "0.08", "--delta", "0.02", "--sims", "2000"]) == 0
     out = capsys.readouterr().out
     assert "analytic power" in out and "required n" in out
+
+
+@pytest.mark.parametrize("true_diff", [0.005, 0.02])
+def test_cli_power_json(capsys, true_diff):
+    n, disagreement, delta = 3080, 0.1, 0.02
+    confidence, target_power, sims, seed = 0.9, 0.85, 1000, 42
+    assert main([
+        "power", "--json", "--n", str(n), "--disagreement", str(disagreement),
+        "--delta", str(delta), "--true-diff", str(true_diff), "--confidence", str(confidence),
+        "--target-power", str(target_power), "--sims", str(sims), "--seed", str(seed),
+    ]) == 0
+    expected = {
+        "n": n,
+        "disagreement": disagreement,
+        "delta": delta,
+        "true_diff": true_diff,
+        "confidence": confidence,
+        "target_power": target_power,
+        "sims": sims,
+        "seed": seed,
+        "analytic_power": analytic_power(n, disagreement, delta, true_diff, confidence),
+        "simulated_power": simulated_power(n, disagreement, delta, true_diff, confidence, sims, seed),
+        "min_detectable_margin": min_detectable_margin(n, disagreement, target_power, confidence),
+        "required_n": required_n(disagreement, delta, true_diff, target_power, confidence) if delta > true_diff else None,
+    }
+    assert json.loads(capsys.readouterr().out) == expected
