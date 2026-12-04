@@ -3,7 +3,7 @@
 #   MIKAN_STUDENT_MODEL=<hf repo of the W4A16 student> docker compose -f router/deploy/compose.yaml up
 services:
   student:
-    image: vllm/vllm-openai:v0.13.0
+    image: vllm/vllm-openai:v0.24.0   # first release with the xgrammar enum fix
     command: ["--model", "${MIKAN_STUDENT_MODEL:?set MIKAN_STUDENT_MODEL}", "--served-model-name", "student",
               "--max-model-len", "2048", "--max-logprobs", "1"]
     deploy:
