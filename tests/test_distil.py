@@ -58,6 +58,14 @@ def test_infer_kinds():
     assert "delta: null" in draft_yaml("t", infer(["a", "b", "a", "b"]), 4, "src", None)
 
 
+def test_default_assumed_disagreement_depends_on_kind():
+    from mikan.distil.workspace import ASSUMED_DISAGREEMENT
+
+    assert ASSUMED_DISAGREEMENT == {"labels": 0.15, "frames": 0.25}
+    # the frames default sizes a larger golden set than the labels default at the same margin
+    assert gd.sample_size(0.25, 0.03, 0, 0.8, 0.95, 10**6, 1)["n"] > gd.sample_size(0.15, 0.03, 0, 0.8, 0.95, 10**6, 1)["n"]
+
+
 def test_stratified_sample_is_proportional_and_seeded():
     recs = [{"id": f"{i:03d}", "label": "big" if i < 90 else "small"} for i in range(100)]
     s = gd.stratified_sample(recs, 20, lambda r: r["label"], seed=1)

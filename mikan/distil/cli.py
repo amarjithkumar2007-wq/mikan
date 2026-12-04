@@ -72,7 +72,8 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--delta", type=float, help="non-inferiority margin; set here, or later in the draft config")
     d.add_argument("--student-system", help="student system prompt, or @file (default: a generic one per kind)")
     d.add_argument("--label-source", help="how golden labels were made, printed in the report")
-    d.add_argument("--disagreement", type=float, default=0.15, help="assumed API-student disagreement for sizing")
+    d.add_argument("--disagreement", type=float,
+                   help="assumed API-student disagreement for sizing the golden set (default 0.15 labels, 0.25 frames)")
     d.add_argument("--true-diff", type=float, default=0.0, help="assumed true gap for sizing")
     d.add_argument("--max-golden-share", type=float, default=0.3, help="largest share of items used for golden")
     d.add_argument("--val-frac", type=float, default=0.1)

@@ -92,8 +92,9 @@ uv run mikan distil --name my-task --student-preds <run>/golden_preds.jsonl   # 
 - **Task inference** supports a label set or `{intent, slots}` frames, and says so when the replies are neither.
 - **Freezing:** once `delta` is set the config, label lists and student prompt are hashed
   (`data/<name>/intake/task.lock.json`); a later change is refused.
-- **Golden set:** sized with `mikan.eval.power` (`--disagreement`, default 0.15) and stratified by the logged
-  answer. A logged answer becomes a golden label only after review; `--reference` (a `{text, label}` or
+- **Golden set:** sized with `mikan.eval.power` at an assumed API-student disagreement (`--disagreement`; default
+  0.15 for labels and 0.25 for frames, since exact frame match disagrees more) and stratified by the logged answer.
+  If the report says the test is underpowered, the observed disagreement was higher than assumed. A logged answer becomes a golden label only after review; `--reference` (a `{text, label}` or
   `{text, frame}` file) scripts the review for tests. Golden items never enter train or val.
 
 ## Adding a task

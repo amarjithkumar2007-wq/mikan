@@ -37,6 +37,9 @@ DEFAULT_SYSTEMS = {
     "frames": "Parse the input into a JSON frame with its intent and slots. Reply with the JSON only.",
 }
 DONE, WAIT = 0, 3
+# Assumed API-student disagreement for sizing the golden set when none is given. Exact frame match is stricter than
+# a label, so students disagree with the teacher more often (20-22% for passing MASSIVE students, 6-8% on Banking77).
+ASSUMED_DISAGREEMENT = {"labels": 0.15, "frames": 0.25}
 
 
 class Wait(Exception):
@@ -72,7 +75,7 @@ class Options:
     delta: float | None = None
     student_system: str | None = None
     label_source: str | None = None
-    disagreement: float = 0.15
+    disagreement: float | None = None  # None: the default for the task kind (ASSUMED_DISAGREEMENT)
     true_diff: float = 0.0
     max_golden_share: float = 0.3
     val_frac: float = 0.1
@@ -236,13 +239,14 @@ class Workspace:
 
         task = TaskConfig.load(self.task_yaml)
         records, kind, schema = self.load_records(), self.kind(), self.schema()
-        size = gd.sample_size(opts.disagreement, task.delta, opts.true_diff, task.power, task.confidence,
+        disagreement = opts.disagreement if opts.disagreement is not None else ASSUMED_DISAGREEMENT[kind]
+        size = gd.sample_size(disagreement, task.delta, opts.true_diff, task.power, task.confidence,
                               len(records), opts.max_golden_share)
         chosen = gd.stratified_sample(records, size["n"], lambda r: gd.stratum(r["output"], kind, schema), task.seed)
         _write_jsonl(self.candidates, chosen)
         _write_json(self.intake / "golden_sample.json", size)
         msg = f"sample: {len(chosen)} golden candidates (power needs {size['required']} at "
-        msg += f"{opts.disagreement:.0%} assumed disagreement)"
+        msg += f"{disagreement:.0%} assumed disagreement)"
         if size["capped"]:
             msg += f"; capped at {opts.max_golden_share:.0%} of the items, min detectable margin " \
                    f"{100 * size['min_detectable_margin']:.2f} points"

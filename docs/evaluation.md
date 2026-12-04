@@ -39,6 +39,9 @@ worse.
   2.8 · √(disagreement / n). With 3,080 items, δ = 2 points is resolvable up to about 15% disagreement; with 2,974
   items and an expected 20–30% disagreement for exact frame match, δ = 3 points was chosen instead.
   `mikan-eval power` computes this, and every report prints the observed rate and flags an underpowered test.
+  A golden set built from logs is sized before any student exists, so it rests on an assumed disagreement
+  (by default 15% for labels and 25% for frames, where exact match is stricter). An underpowered test can only
+  fail a student that is truly equal; it never passes a worse one.
 - **Frozen before labelling.** For a task built from logs, the config, label lists and student prompt are hashed
   once `delta` is set, before any golden item is reviewed; every later stage checks the hashes and refuses a change.
 - **One look at golden.** Checkpoints and prompts are chosen on val, so the golden test is run once per model and
