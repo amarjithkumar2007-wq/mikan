@@ -33,8 +33,9 @@ def frame(intent="alarm_set", slots=(("time", "nine am"),), **extra) -> str:
 
 
 SUM_PARTS = [-0.1, -0.2, -0.3, -0.05]
-# Float sums depend on the algorithm: Python's built-in sum() is compensated (exactly -0.65 here), the rule sums left
-# to right (-0.6500000000000001), as the Go proxy must. One case sits at each value.
+# Float sums depend on the algorithm: the correctly rounded sum (math.fsum, and Python 3.12+'s built-in sum()) is
+# exactly -0.65 here, the rule sums left to right (-0.6500000000000001), as the Go proxy must. One case sits at each
+# value. math.fsum, not sum(), so the fixtures are the same on every Python version.
 LEFT_TO_RIGHT = 0.0
 for _x in SUM_PARTS:
     LEFT_TO_RIGHT += _x
@@ -48,7 +49,7 @@ def cases() -> list[dict]:
         ("labels-unsure", LABELS, "min", -0.05, req(), "refund", [-0.001, -0.9]),
         ("labels-score-equals-threshold", LABELS, "min", -0.25, req(), "refund", [-0.1, -0.25]),
         ("labels-mean", LABELS, "mean", -0.1, req(), "top_up", [-0.05, -0.12]),
-        ("labels-sum-below-compensated-sum", LABELS, "sum", sum(SUM_PARTS), req(), "card_lost", SUM_PARTS),
+        ("labels-sum-below-compensated-sum", LABELS, "sum", math.fsum(SUM_PARTS), req(), "card_lost", SUM_PARTS),
         ("labels-sum-at-left-to-right-sum", LABELS, "sum", LEFT_TO_RIGHT, req(), "card_lost", SUM_PARTS),
         ("labels-no-tokens", LABELS, "min", -1.0, req(), "refund", []),
         # labels: validity
