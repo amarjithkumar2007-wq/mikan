@@ -8,7 +8,12 @@ test is fixed before training, so the answer cannot be tuned after the fact.
 - **Golden set:** a held-out test split with verified labels (dataset ground truth), never used for training,
   prompt choice or checkpoint selection, and never made of teacher outputs. Otherwise the test would measure
   agreement with the teacher, not correctness.
-- **Systems compared** on the same items: the teacher and the student, as each would be run in practice.
+  For a task built from API logs (`mikan distil`), the golden set is a sample of the logged items, sized for power
+  and stratified by the logged answer, and an item enters it only after a person accepts the logged answer or
+  writes the right one. The report's label source says how the golden labels were made.
+- **Systems compared** on the same items: the teacher and the student, as each would be run in practice. For a task
+  built from logs, the teacher is the logged API: its recorded replies are both the training targets and the
+  reference system, so no teacher model is run.
 - **Primary metric,** set in the task config: accuracy or macro-F1 for labels; exact frame match for structured
   output (intent and every (slot type, value) pair equal to gold).
 
@@ -34,6 +39,8 @@ worse.
   2.8 · √(disagreement / n). With 3,080 items, δ = 2 points is resolvable up to about 15% disagreement; with 2,974
   items and an expected 20–30% disagreement for exact frame match, δ = 3 points was chosen instead.
   `mikan-eval power` computes this, and every report prints the observed rate and flags an underpowered test.
+- **Frozen before labelling.** For a task built from logs, the config, label lists and student prompt are hashed
+  once `delta` is set, before any golden item is reviewed; every later stage checks the hashes and refuses a change.
 - **One look at golden.** Checkpoints and prompts are chosen on val, so the golden test is run once per model and
   needs no correction for multiple looks.
 
