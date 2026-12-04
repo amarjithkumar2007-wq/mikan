@@ -97,6 +97,42 @@ uv run mikan distil --name my-task --student-preds <run>/golden_preds.jsonl   # 
   If the report says the test is underpowered, the observed disagreement was higher than assumed. A logged answer becomes a golden label only after review; `--reference` (a `{text, label}` or
   `{text, frame}` file) scripts the review for tests. Golden items never enter train or val.
 
+## Serving with a fallback
+
+A student that is close to its teacher but not quite within δ can still take most of the traffic: it answers first,
+and a call goes to the API when its answer is outside the task schema or its confidence (token log-probabilities)
+is below a threshold. The threshold is chosen on calibration items the student never trained on, written to a
+frozen route file, and the whole system is then tested on golden like any student.
+
+```bash
+# student answers with token log-probabilities: golden, and train items outside its training set (calibration)
+python -m mikan.route.score --model Qwen/Qwen3-1.7B --adapter <run>/best_adapter --task banking77 \
+  --split golden --calib-outside 5000 --out <scored>
+uv run mikan route calibrate --task tasks/banking77.yaml --scored <scored>/calib_scored.jsonl \
+  --teacher <teacher run>/train_preds.jsonl --score-source hf-transformers --out <route>/route.json
+uv run mikan route report --task tasks/banking77.yaml --gold data/banking77/golden.jsonl \
+  --teacher <teacher run>/golden_preds.jsonl --scored <scored>/golden_scored.jsonl --route <route>/route.json \
+  --student-cost <$ per 1k calls> --api-cost <$ per 1k calls> --out reports/my-route
+uv run mikan route config --task tasks/banking77.yaml --route <route>/route.json \
+  --student-url http://student:8000/v1 --student-model student --upstream-url https://api.openai.com/v1 \
+  --out router/deploy/router.json
+```
+
+- **Calibration** picks, for each aggregate (`min`, `mean`, `sum` of the answer's token log-probabilities), the
+  lowest threshold whose system-teacher disagreement on calibration items is at most the target (default δ/2), and
+  keeps the aggregate that leaves the most calls on the student. Golden is not looked at until `route report`.
+- **Scores must come from the serving stack** that applies the threshold: vLLM's log-probabilities can differ from
+  the training framework's. The route file records `--score-source`; recalibrate when the serving stack changes.
+- **The router** (`router/`, Go) applies the frozen rule as an OpenAI-compatible proxy: point a client at
+  `http://<router>/v1` instead of the API. Requests with tools, `n > 1`, non-text input or a last message that is
+  not from the user go straight to the API; so does every call while the student is down (timeouts, circuit
+  breaker). `/healthz`, `/readyz` and Prometheus `/metrics`; JSON logs without request or answer text; OpenTelemetry
+  traces when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Deploy with `router/Dockerfile`, `router/deploy/compose.yaml`
+  or the Helm chart in `router/deploy/helm/mikan-router`.
+- **One rule, two languages:** `mikan/route/rule.py` and `router/internal/route` must agree exactly. The contract
+  fixtures in `router/testdata` are generated from the Python rule (`uv run python -m mikan.route.fixtures`) and
+  checked by both test suites; change both together and regenerate. Go tests: `cd router && go test ./...`.
+
 ## Adding a task
 
 Open a "New task" issue first so the margin can be agreed before any runs. A task needs:

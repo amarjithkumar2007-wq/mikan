@@ -21,6 +21,16 @@ With `power --json`, stdout contains one JSON object with the inputs and power e
 | `mikan distil` | Logs to report in stages (ingest, infer, freeze, sample, review, build, train, report); exit code 3 when it needs you, rerun to resume | `--name`, `--group`, `--requests`, `--scrub regex\|presidio\|none`, `--delta`, `--student-system` (text or `@file`), `--label-source`, `--disagreement`, `--true-diff`, `--max-golden-share`, `--val-frac`, `--max-val`, `--reference`, `--review`, `--student`, `--student-preds`, `--seed`, `--root` |
 | `mikan golden review` | Accept, fix or skip each golden candidate in the terminal; saved after every decision | `--name`, `--reference`, `--root` |
 
+### Routing (`mikan route`, CPU)
+
+| Command | What it does | Main flags |
+|---|---|---|
+| `mikan route calibrate` | Choose the aggregate and threshold on calibration items; writes a frozen route file (refuses to overwrite) | `--task`, `--scored`, `--teacher`, `--target` (default δ/2), `--aggregates`, `--score-source`, `--out` |
+| `mikan route report` | Pre-registered test of student + fallback on golden, beside the student alone; escalation share and cost | `--task`, `--gold`, `--teacher`, `--scored`, `--route`, `--student-cost`, `--api-cost`, `--out` |
+| `mikan route config` | Router config (`router.json`) from the frozen task and route file, student prompt, constraint and wrapper lines | `--task`, `--route`, `--data`, `--ingest`, `--student-url`, `--student-model`, `--upstream-url`, `--upstream-key-env`, `--stop-tokens`, `--listen`, `--out`, `--force` |
+| `python -m mikan.route.fixtures` | Regenerate the Python/Go contract fixtures in `router/testdata` | `--out` |
+| `mikan-router` (Go, `router/`) | OpenAI-compatible student-first proxy | `-config` (or `MIKAN_ROUTER_CONFIG`), `-check`, `-version` |
+
 ### Data (CPU)
 
 | Command | What it does | Main flags |
@@ -37,7 +47,8 @@ With `power --json`, stdout contains one JSON object with the inputs and power e
 | `modal run -m mikan.intake.modal_predict` | Modal account | `--splits`, `--role teacher\|student`, `--model`, `--shots`, `--data-dir`, `--out-dir` |
 | `python -m mikan.train.sft` | Unsloth | `--data`, `--task`, `--teacher-dir`, `--model`, `--targets teacher\|gold`, `--n-train`, `--epochs`, `--lr`, `--rank`, `--batch`, `--eval-batch`, `--max-seq`, `--load-in-4bit`, `--eval-limit`, `--seed`, `--out` |
 | `python -m mikan.train.grpo` | Unsloth | `--data`, `--task`, `--teacher-dir`, `--targets`, `--model`, `--adapter`, `--n-prompts`, `--prompt-offset`, `--steps`, `--num-generations`, `--prompts-per-step`, `--lr`, `--temperature`, `--max-completion`, `--eval-every`, `--eval-batch`, `--eval-limit`, `--out` |
-| `python -m mikan.train.kaggle_job push\|status\|pull\|bundle` | Kaggle CLI token | `--configs`, `--job`, `--runner sft\|teacher`, `--data`, `--dataset`, `--timeout-hours` |
+| `python -m mikan.route.score` | Unsloth | `--model`, `--adapter`, `--task`, `--split`, `--calib-outside` (train items after the first N used for training), `--batch`, `--limit`, `--out` |
+| `python -m mikan.train.kaggle_job push\|status\|pull\|bundle` | Kaggle CLI token | `--configs` (a run grid, or `{"runs": [...]}` with `"script"` one of `sft`, `grpo`, `score`), `--job`, `--runner sft\|teacher`, `--data`, `--dataset`, `--extra NAME=FOLDER` (bundled as `extras/NAME`, referenced as `#extras/NAME`), `--build-dir`, `--timeout-hours` |
 | `modal run -m mikan.serve.modal_phase4` | Modal account | `--step quantize\|eval\|bench\|gguf-convert\|gguf-eval`, `--only`, `--split`, `--variants`, `--systems`, `--smoke`, `--force` (plan in `configs/phase4.json`) |
 
 Named subsets accepted wherever a split is: `smoke` (first 50 val items), `pilot` (first 300 val items), and for
@@ -62,6 +73,23 @@ group), `groups.json`, `ingest.json`, `scrub_report.json` (counts only), `infere
 `golden_candidates.jsonl`, `review.jsonl` and `kaggle_configs.json`. The logged replies become teacher predictions
 in `data/<name>-api/{train,val,golden}_preds.jsonl`; val is scored against them (checkpoint selection only) and
 golden against the reviewed labels.
+
+Routing files:
+
+| File | Contents |
+|---|---|
+| scored answers (`<split>_scored.jsonl`) | `{"id", "pred", "token_logprobs": [...]}`, the answer's tokens without the end-of-turn token; `score_meta.json` beside it records the model, adapter and score source |
+| route file (`route.json`) | `aggregate`, `threshold`, `target_disagreement`, `calibration` (n, valid share, kept and escalated shares, disagreements), `per_aggregate` curves, `task_sha256`, `calibration_scored_sha256`, `score_source` |
+| router config (`router.json`) | `listen`, `task` (`kind` with `labels`, or `intents` and `slot_types`), `route` (`aggregate`, `threshold`), `student` (`url`, `model`, `system`, `max_tokens`, `timeout_ms`, `structured_outputs`, `stop_tokens`, `input_prefix`, `input_suffix`, `api_key_env`), `upstream` (`url`, `timeout_ms`, `max_retries`, `api_key_env`), `breaker` (`failures`, `cooldown_ms`), `max_body_bytes`, `provenance` |
+| contract fixture (`router/testdata/*.json`) | `name`, `task`, `route`, `input_prefix`, `input_suffix`, `request`, `student` (`content`, `logprobs`), `expect` (`bypass`, `student_input`, `answer`, `valid`, `score`, `route`) |
+
+The rule: a call bypasses the student if it has tools, `n > 1`, no messages, a last message not from the user, or
+no text in it. Otherwise the student gets its own prompt and the last user message (wrapper lines stripped); its
+answer is post-processed as in evaluation (first line for labels) and kept when it is valid and the aggregate of
+its token log-probabilities, summed left to right, is at least the threshold (no tokens scores −∞). Environment
+overrides for the router: `MIKAN_ROUTER_LISTEN`, `MIKAN_STUDENT_URL`, `MIKAN_UPSTREAM_URL`,
+`MIKAN_STUDENT_TIMEOUT_MS`, `MIKAN_UPSTREAM_TIMEOUT_MS`, `MIKAN_UPSTREAM_MAX_RETRIES`; the rule, schema and prompt
+come only from the file. Responses carry `X-Mikan-Route` (`student`, `upstream`, `bypass`, `upstream_fallback`).
 
 A frame is `{"intent": "<intent>", "slots": [{"type": "<slot type>", "value": "<words from the input>"}, ...]}`.
 Slots are a list because a type can repeat.
@@ -121,10 +149,12 @@ mikan/
   serve/         merge and 4-bit quantization (W4A16, GGUF), evaluation and serving benchmark on Modal
   scrub/         personal-data scrubbing (regex, optional Presidio)
   distil/        tasks from logs: inference, golden sampling and review, the `mikan distil` driver and CLI
+  route/         fallback routing: the rule, scoring, threshold calibration, reports, Go contract fixtures
   frames.py      frame parsing, metrics and GRPO reward
   prompts.py     teacher prompts
   tasks.py       task config loader
 tasks/           pre-registered task configs
 configs/         Kaggle run grids and the quantization plan
+router/          the Go routing proxy (mikan-router), its contract fixtures, Dockerfile, compose and Helm chart
 tests/           unit tests and the synthetic self-check
 ```
