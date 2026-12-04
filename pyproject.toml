@@ -16,6 +16,7 @@ dependencies = [
 dev = ["pytest>=8", "modal>=1.2"]
 
 [project.scripts]
+mikan = "mikan.distil.cli:main"
 mikan-eval = "mikan.eval.cli:main"
 
 [build-system]
