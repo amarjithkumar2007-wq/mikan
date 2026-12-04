@@ -28,3 +28,22 @@ jobs:
           enable-cache: true
       - run: uv sync --locked
       - run: uv run pytest -q
+
+  router:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: router
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: router/go.mod
+          cache-dependency-path: router/go.sum
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+      - run: go vet ./...
+      # includes the contract fixtures (router/testdata, shared with the Python rule) and the load-test targets
+      - run: go test -race -count=1 ./...
+      - run: go test -count=1 -run TestLoad -v ./internal/proxy/
