@@ -33,8 +33,19 @@ def task_kind(task_dir: Path) -> str:
     return "frames" if (Path(task_dir) / "slot_types.txt").exists() else "labels"
 
 
-def student_messages(text: str, kind: str = "labels") -> list[dict]:
-    return [{"role": "system", "content": SYSTEMS[kind]}, {"role": "user", "content": text}]
+def student_messages(text: str, kind: str = "labels", system: str | None = None) -> list[dict]:
+    """Short student prompt: ``system`` (a task's own prompt) or the default for ``kind``, then the input."""
+    return [{"role": "system", "content": system or SYSTEMS[kind]}, {"role": "user", "content": text}]
+
+
+def student_system(task_dir: Path, kind: str) -> str:
+    """The task's ``student_system.txt`` if it has one (tasks built from logs do), else the default for ``kind``."""
+    path = Path(task_dir) / "student_system.txt"
+    if path.exists():
+        text = path.read_text(encoding="utf-8").strip()
+        if text:
+            return text
+    return SYSTEMS[kind]
 
 
 def attach_targets(rows: list[dict], source: str, teacher_preds: list[dict] | None = None) -> list[dict]:
@@ -129,5 +140,5 @@ def load_task(data: Path, task: str, targets: str, teacher_dir: str = "teacher")
         train, dropped = attach_frame_targets(rows, targets, teacher, intents, types)
     else:
         train = attach_targets(rows, targets, teacher)
-    return {"kind": kind, "train": train, "dropped_invalid_targets": dropped,
+    return {"kind": kind, "system": student_system(tdir, kind), "train": train, "dropped_invalid_targets": dropped,
             "val": read_jsonl(tdir / "val.jsonl"), "golden": read_jsonl(tdir / "golden.jsonl")}

@@ -119,7 +119,7 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"adapter does not match the model: {res.unexpected_keys[:3]}")
 
     def prompt_text(text: str) -> str:
-        return tok.apply_chat_template(student_messages(text, "frames"), tokenize=False,
+        return tok.apply_chat_template(student_messages(text, "frames", task["system"]), tokenize=False,
                                        add_generation_prompt=True, enable_thinking=False)
 
     def predict(rows: list[dict]) -> list[str]:

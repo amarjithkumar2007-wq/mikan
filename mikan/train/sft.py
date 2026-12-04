@@ -85,7 +85,7 @@ def main(argv: list[str] | None = None) -> int:
     def prompt_text(text: str) -> str:
         # Same template vLLM applies at inference (Qwen3 with thinking disabled).
         return tok.apply_chat_template(
-            student_messages(text, kind), tokenize=False, add_generation_prompt=True, enable_thinking=False
+            student_messages(text, kind, task["system"]), tokenize=False, add_generation_prompt=True, enable_thinking=False
         )
 
     dataset = Dataset.from_list(
@@ -99,7 +99,7 @@ def main(argv: list[str] | None = None) -> int:
     history: list[dict] = []
     meta_base = {
         "model": args.model, "task": args.task, "kind": kind, "targets": args.targets, "n_train": len(train),
-        "dropped_invalid_targets": task["dropped_invalid_targets"], "epochs": args.epochs,
+        "dropped_invalid_targets": task["dropped_invalid_targets"], "student_system": task["system"], "epochs": args.epochs,
         "lr": args.lr, "rank": args.rank, "batch": args.batch, "load_in_4bit": args.load_in_4bit,
         "seed": args.seed, "eval_limit": args.eval_limit, "gpu": torch.cuda.get_device_name(0),
     }

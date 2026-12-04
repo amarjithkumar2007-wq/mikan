@@ -11,7 +11,7 @@ import math
 from pathlib import Path
 
 from ..intake.runs import load_split, read_jsonl
-from ..train.examples import SYSTEMS, attach_frame_targets, attach_targets, nested_subset, task_kind
+from ..train.examples import attach_frame_targets, attach_targets, nested_subset, student_system, task_kind
 
 REPO = Path(__file__).resolve().parents[2]
 CONFIG = REPO / "configs" / "phase4.json"
@@ -60,7 +60,7 @@ def student_request(cfg: dict, student: str, split: str, root: Path = REPO) -> d
     """Short student prompt (as in training) for every item of ``split``."""
     data = root / cfg["tasks"][cfg["students"][student]["task"]]["data"]
     rows = load_split(data, split)
-    return {"rows": rows, "system": SYSTEMS[task_kind(data)], "texts": [r["text"] for r in rows],
+    return {"rows": rows, "system": student_system(data, task_kind(data)), "texts": [r["text"] for r in rows],
             "constraint": constraint(data), "max_tokens": max_tokens(cfg, data)}
 
 
