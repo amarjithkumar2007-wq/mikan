@@ -1,9 +1,11 @@
 """Kaggle kernel entry point (uploaded as the kernel's ``run.py``). Standard library only.
 
 Installs Unsloth, unpacks the Mikan bundle from the attached private dataset, and runs
-every config in ``configs.json`` (``"script": "sft"`` by default, or ``"grpo"``). A value
-starting with ``@`` is a path under ``/kaggle/working`` (e.g. ``"adapter": "@runs/<sft run>/best_adapter"``),
-so a GRPO run can start from an SFT run earlier in the same GPU queue. Kaggle's "GPU T4 x2" machine has two GPUs, so
+every config in ``configs.json`` (``"script": "sft"`` by default, ``"grpo"``, or ``"score"`` for
+``mikan.route.score``). A value starting with ``@`` is a path under ``/kaggle/working`` (e.g. ``"adapter":
+"@runs/<sft run>/best_adapter"``), so a GRPO run can start from an SFT run earlier in the same GPU queue; a value
+starting with ``#`` is a path inside the unpacked bundle (e.g. ``"adapter": "#extras/<name>"`` for a folder
+bundled with ``kaggle_job push --extra``). Kaggle's "GPU T4 x2" machine has two GPUs, so
 configs are split into one queue per GPU and the queues run in parallel threads.
 Outputs land in ``/kaggle/working/runs/<name>/`` and are downloaded with
 ``kaggle kernels output``.
@@ -51,13 +53,18 @@ def n_gpus() -> int:
     return max(1, sum(line.startswith("GPU") for line in out.splitlines()))
 
 
-def to_flags(cfg: dict) -> list[str]:
+SCRIPTS = {"sft": "mikan.train.sft", "grpo": "mikan.train.grpo", "score": "mikan.route.score"}
+
+
+def to_flags(cfg: dict, root: Path | None = None) -> list[str]:
     flags = []
     for key, value in cfg.items():
         if key in ("name", "gpu", "script"):
             continue
         if isinstance(value, str) and value.startswith("@"):
             value = str(WORK / value[1:])
+        elif isinstance(value, str) and value.startswith("#") and root is not None:
+            value = str(root / value[1:])
         flag = "--" + key.replace("_", "-")
         if value is True:
             flags.append(flag)
@@ -72,9 +79,10 @@ def run_queue(gpu: int, queue: list[dict], root: Path, results: list[dict]) -> N
         out = RUNS / cfg["name"]
         out.mkdir(parents=True, exist_ok=True)
         script = cfg.get("script", "sft")
-        if script not in ("sft", "grpo"):
+        if script not in SCRIPTS:
             raise SystemExit(f"unknown script {script!r}")
-        cmd = [sys.executable, "-m", f"mikan.train.{script}", "--data", str(root / "data"), "--out", str(out.resolve()), *to_flags(cfg)]
+        cmd = [sys.executable, "-m", SCRIPTS[script], "--data", str(root / "data"), "--out", str(out.resolve()),
+               *to_flags(cfg, root)]
         cwd = Path(f"/tmp/mikan-work-gpu{gpu}")  # libraries write caches relative to the working dir
         cwd.mkdir(parents=True, exist_ok=True)
         t0 = time.time()
@@ -92,6 +100,8 @@ def main() -> None:
     subprocess.run([sys.executable, "-m", "pip", "install", "-q", UNSLOTH], check=True)
     root = unpack(find_bundle())
     configs = json.loads((root / "configs.json").read_text())
+    if isinstance(configs, dict):  # a plan file: {"runs": [...], ...other settings}
+        configs = configs["runs"]
     gpus = n_gpus()
     queues: dict[int, list[dict]] = {g: [] for g in range(gpus)}
     for i, cfg in enumerate(configs):

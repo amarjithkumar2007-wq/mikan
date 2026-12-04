@@ -1,4 +1,4 @@
-"""Command line: ``mikan distil | logs | golden review``."""
+"""Command line: ``mikan distil | logs | golden review | route calibrate | route report``."""
 
 from __future__ import annotations
 
@@ -90,6 +90,10 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--requests", nargs="*", type=Path)
     g.add_argument("--scrub", choices=BACKENDS, default="regex")
     g.set_defaults(func=_cmd_logs)
+
+    from ..route.cli import add_parser as add_route_parser
+
+    add_route_parser(sub)
 
     r = sub.add_parser("golden", help="golden-set tools")
     rs = r.add_subparsers(dest="golden_cmd", required=True)

@@ -276,7 +276,7 @@ class Group:
         return {"key": self.key, "n": len(self.records), "template_head": self.template_head,
                 "models": dict(self.models), "duplicates_dropped": self.duplicates,
                 "conflicting_duplicates": self.conflicts,
-                "wrapper_stripped": {"prefix_chars": len(self.wrapper[0]), "suffix_chars": len(self.wrapper[1])}}
+                "wrapper_stripped": {"prefix": self.wrapper[0], "suffix": self.wrapper[1]}}
 
 
 def group_calls(calls: list[Call]) -> list[Group]:

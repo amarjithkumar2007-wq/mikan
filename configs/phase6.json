@@ -1,0 +1,21 @@
+{
+  "note": "Routing test plan, fixed before any student score exists. The student is the Banking77 1.7B SFT adapter trained on 5,000 teacher labels. Calibration items are the train items outside those 5,000 (never trained on, not val or golden); the threshold uses agreement with the teacher only.",
+  "task": "tasks/banking77.yaml",
+  "teacher": {"calibration": "runs/teacher-qwen3-30b-a3b-instruct-2507-fp8-10shot/train_preds.jsonl",
+              "golden": "runs/teacher-qwen3-30b-a3b-instruct-2507-fp8-10shot/golden_preds.jsonl"},
+  "student_adapter": "runs/kaggle/mikan-sft-phase2/runs/sft-qwen3-1.7b-teacher-5000/best_adapter",
+  "routing": {
+    "target_disagreement": 0.01,
+    "target_rule": "delta / 2: system-teacher disagreement on calibration items at most 1 point",
+    "aggregates": ["min", "mean", "sum"]
+  },
+  "cost_per_1k_calls": {
+    "student": 0.0026,
+    "api": 0.0109,
+    "source": "serving benchmark (vLLM, concurrency 64): API = the Banking77 teacher; student = the 1.7B W4A16 MASSIVE student as a proxy (frames are longer outputs, so this overstates the student's cost)"
+  },
+  "runs": [
+    {"name": "score-banking77-1.7b-5000", "gpu": 0, "script": "score", "model": "Qwen/Qwen3-1.7B",
+     "task": "banking77", "adapter": "#extras/sft-1.7b-5000", "split": "golden", "calib_outside": 5000, "batch": 32}
+  ]
+}

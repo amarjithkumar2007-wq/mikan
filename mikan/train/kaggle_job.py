@@ -55,8 +55,10 @@ def git_info() -> dict:
     return {"commit": git("rev-parse", "HEAD"), "dirty": bool(git("status", "--porcelain", "--", "mikan"))}
 
 
-def build_bundle(configs: Path, out: Path, data: tuple[str, ...] = ("banking77",), with_teacher: bool = True) -> Path:
-    """Write ``out/bundle.tar.gz`` with code, data, teacher labels, configs and provenance."""
+def build_bundle(configs: Path, out: Path, data: tuple[str, ...] = ("banking77",), with_teacher: bool = True,
+                 extras: dict[str, Path] | None = None) -> Path:
+    """Write ``out/bundle.tar.gz`` with code, data, teacher labels, configs and provenance. ``extras`` maps a name
+    to a folder bundled as ``extras/<name>/`` (e.g. a trained adapter; configs refer to it as ``#extras/<name>``)."""
     cfgs = json.loads(configs.read_text())
     entries = cfgs if isinstance(cfgs, list) else cfgs.get("runs", [])
     names = [c["name"] for c in entries]
@@ -83,6 +85,13 @@ def build_bundle(configs: Path, out: Path, data: tuple[str, ...] = ("banking77",
         if with_teacher:
             for split in ("train", "val", "golden"):
                 tar.add(REPO / TEACHER_RUN / f"{split}_preds.jsonl", arcname=f"data/teacher/{split}_preds.jsonl")
+        for name, folder in sorted((extras or {}).items()):
+            folder = Path(folder)
+            if not folder.is_dir():
+                raise SystemExit(f"--extra {name}: {folder} is not a folder")
+            for f in sorted(folder.iterdir()):
+                if f.is_file():
+                    tar.add(f, arcname=f"extras/{name}/{f.name}")
         add_bytes(tar, "configs.json", json.dumps(cfgs, indent=2).encode())
         add_bytes(tar, "bundle.json", json.dumps(info, indent=2).encode())
     return path
@@ -99,13 +108,15 @@ def wait_dataset_ready(ref: str, timeout: int = 600) -> None:
 
 
 def push(configs: Path, job: str, timeout_hours: float, runner: str = "sft", data: tuple[str, ...] = ("banking77",),
-         dataset: str = DATASET_SLUG, with_teacher: bool | None = None) -> None:
+         dataset: str = DATASET_SLUG, with_teacher: bool | None = None, extras: dict[str, Path] | None = None,
+         build: Path | None = None) -> None:
     user = owner()
-    build = REPO / "build" / "kaggle"
+    build = Path(build) if build else REPO / "build" / "kaggle"
     ds_dir, k_dir = build / f"dataset-{dataset}", build / job
     for d in (ds_dir, k_dir):
         d.mkdir(parents=True, exist_ok=True)
-    build_bundle(configs, ds_dir, data, with_teacher=(runner == "sft" and "banking77" in data) if with_teacher is None else with_teacher)
+    build_bundle(configs, ds_dir, data, with_teacher=(runner == "sft" and "banking77" in data) if with_teacher is None else with_teacher,
+                 extras=extras)
     ds_ref = f"{user}/{dataset}"
     (ds_dir / "dataset-metadata.json").write_text(json.dumps(
         {"title": dataset, "id": ds_ref, "licenses": [{"name": "CC-BY-4.0"}]}, indent=2))
@@ -175,6 +186,9 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--runner", choices=sorted(RUNNERS), default="sft")
     a.add_argument("--data", default="banking77", help="comma list of data/ subdirs to bundle")
     a.add_argument("--dataset", default=DATASET_SLUG, help="private Kaggle dataset slug for the bundle")
+    a.add_argument("--extra", action="append", default=[], metavar="NAME=FOLDER",
+                   help="bundle a folder as extras/NAME (configs refer to it as #extras/NAME); repeatable")
+    a.add_argument("--build-dir", type=Path, help="where to stage the bundle and kernel (default build/kaggle)")
     b = sub.add_parser("bundle", help="only build the bundle locally (for inspection)")
     b.add_argument("--configs", required=True, type=Path)
     s = sub.add_parser("status")
@@ -185,7 +199,9 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
 
     if args.cmd == "push":
-        push(args.configs, args.job, args.timeout_hours, args.runner, tuple(x for x in args.data.split(",") if x), args.dataset)
+        extras = dict(x.split("=", 1) for x in args.extra)
+        push(args.configs, args.job, args.timeout_hours, args.runner, tuple(x for x in args.data.split(",") if x),
+             args.dataset, extras={k: Path(v) for k, v in extras.items()}, build=args.build_dir)
     elif args.cmd == "bundle":
         print(build_bundle(args.configs, REPO / "build" / "kaggle" / "dataset"))
     elif args.cmd == "status":
