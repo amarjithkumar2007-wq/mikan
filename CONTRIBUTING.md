@@ -67,6 +67,35 @@ matches the token generation stops on. Two limits remain: the template must acce
 student prompt starts with (Gemma 3, Llama 3.2 and SmolLM2 do; Gemma 2 does not), and GGUF evaluation in
 `mikan/serve/gguf.py` still writes Qwen3's prompt format by hand (#10).
 
+## Distilling from your own API logs
+
+If you already call an API for one narrow task, its logged replies can be the teacher: no teacher model is run, and
+the student is compared with exactly the model you use today. `mikan distil` takes the logs to the PASS/FAIL report
+in stages and stops whenever it needs you; rerun the same command to continue.
+
+```bash
+uv run mikan logs my_logs.jsonl                                  # which tasks the file holds (writes nothing)
+uv run mikan distil my_logs.jsonl --name my-task --group g1      # ingest, scrub, infer the task; stops for delta
+# check data/my-task/labels.txt (or intents.txt + slot_types.txt), set delta in tasks/my-task.yaml
+uv run mikan distil --name my-task                               # freeze, sample the golden set; stops for review
+uv run mikan golden review --name my-task                        # accept or fix each logged answer; resumable
+uv run mikan distil --name my-task                               # build splits; prints the training command
+uv run mikan distil --name my-task --student-preds <run>/golden_preds.jsonl   # the report
+```
+
+- **Formats:** OpenAI Chat Completions, OpenAI Batch (pass the input file with `--requests`), Anthropic Messages,
+  Anthropic Message Batches, or `{"input", "output"}` lines. The input is the last user message; everything before
+  it is the template, and calls are grouped into tasks by the template's first paragraph.
+- **Personal data** is scrubbed locally before anything is written (`--scrub regex`, the default, or `presidio`
+  after `pip install presidio-analyzer` and a spaCy English model). Regex catches e-mails, phone numbers, card
+  numbers, IBANs, IP addresses and US SSNs, not names. Only scrubbed text is stored.
+- **Task inference** supports a label set or `{intent, slots}` frames, and says so when the replies are neither.
+- **Freezing:** once `delta` is set the config, label lists and student prompt are hashed
+  (`data/<name>/intake/task.lock.json`); a later change is refused.
+- **Golden set:** sized with `mikan.eval.power` (`--disagreement`, default 0.15) and stratified by the logged
+  answer. A logged answer becomes a golden label only after review; `--reference` (a `{text, label}` or
+  `{text, frame}` file) scripts the review for tests. Golden items never enter train or val.
+
 ## Adding a task
 
 Open a "New task" issue first so the margin can be agreed before any runs. A task needs:

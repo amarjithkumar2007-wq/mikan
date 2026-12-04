@@ -13,6 +13,14 @@
 
 With `power --json`, stdout contains one JSON object with the inputs and power estimates. The `required_n` field is always present; it is `null` when `--delta` is not greater than `--true-diff`.
 
+### From API logs (`mikan`, CPU)
+
+| Command | What it does | Main flags |
+|---|---|---|
+| `mikan logs` | Read and group log files; prints the tasks found and read counts; writes nothing | `--requests` (batch input files), `--scrub` |
+| `mikan distil` | Logs to report in stages (ingest, infer, freeze, sample, review, build, train, report); exit code 3 when it needs you, rerun to resume | `--name`, `--group`, `--requests`, `--scrub regex\|presidio\|none`, `--delta`, `--student-system` (text or `@file`), `--label-source`, `--disagreement`, `--true-diff`, `--max-golden-share`, `--val-frac`, `--max-val`, `--reference`, `--review`, `--student`, `--student-preds`, `--seed`, `--root` |
+| `mikan golden review` | Accept, fix or skip each golden candidate in the terminal; saved after every decision | `--name`, `--reference`, `--root` |
+
 ### Data (CPU)
 
 | Command | What it does | Main flags |
@@ -45,6 +53,15 @@ All data files are JSON Lines.
 | predictions (`<split>_preds.jsonl`) | `{"id", "pred"}`, the raw model output |
 | run metadata (`<split>_meta.json`) | model, prompt hash, timings, token counts, score against gold |
 | retrieval (`retrieved.jsonl`) | `{"id", "demo_ids": [...]}`, most similar first |
+| log lines (`mikan distil`) | OpenAI Chat `{"request": {"messages"}, "response": {"choices"}}`; OpenAI Batch results `{"custom_id", "response": {"status_code", "body"}}` with the input file `{"custom_id", "body": {"messages"}}`; Anthropic Messages `{"request": {"system", "messages"}, "response": {"content"}}`; Anthropic batch results `{"custom_id", "result"}` with requests `{"custom_id", "params"}`; generic `{"input", "output", "system"?}` |
+| reference answers (`--reference`) | `{"text", "label"}` or `{"text", "frame"}` |
+
+A task built from logs (`data/<name>/`) also has `student_system.txt` (the student prompt, read by SFT and GRPO
+instead of the default for its kind) and `intake/`, which stays local: `records.jsonl` (scrubbed calls of the chosen
+group), `groups.json`, `ingest.json`, `scrub_report.json` (counts only), `inference.json`, `task.lock.json`,
+`golden_candidates.jsonl`, `review.jsonl` and `kaggle_configs.json`. The logged replies become teacher predictions
+in `data/<name>-api/{train,val,golden}_preds.jsonl`; val is scored against them (checkpoint selection only) and
+golden against the reviewed labels.
 
 A frame is `{"intent": "<intent>", "slots": [{"type": "<slot type>", "value": "<words from the input>"}, ...]}`.
 Slots are a list because a type can repeat.
@@ -99,9 +116,11 @@ rate; worse students do not pass.
 mikan/
   eval/          metrics, paired statistics, power, synthetic data, reports, sweep, CLI
   data/          dataset preparation (Banking77, MASSIVE) and retrieval
-  intake/        batch prediction with vLLM (local, Modal, Kaggle teacher runner)
+  intake/        batch prediction with vLLM (local, Modal, Kaggle teacher runner); API log readers (logs.py)
   train/         LoRA SFT and GRPO trainers, targets and student prompts, Kaggle driver
   serve/         merge and 4-bit quantization (W4A16, GGUF), evaluation and serving benchmark on Modal
+  scrub/         personal-data scrubbing (regex, optional Presidio)
+  distil/        tasks from logs: inference, golden sampling and review, the `mikan distil` driver and CLI
   frames.py      frame parsing, metrics and GRPO reward
   prompts.py     teacher prompts
   tasks.py       task config loader

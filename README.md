@@ -9,8 +9,8 @@ filling a form from a sentence. Mikan distils a large model's behaviour on tasks
 (0.6B to 4B parameters) that are far cheaper and faster to run, and holds every model to a statistical test against
 its teacher, with the pass mark fixed before training begins.
 
-This repository is the pipeline behind it: data preparation, teacher labelling, fine-tuning with LoRA and GRPO, and
-the evaluation that decides whether a small model is good enough. Trained models and datasets are published by
+This repository is the pipeline behind it: data preparation, teacher labelling (or your own API logs as the teacher),
+fine-tuning with LoRA and GRPO, and the evaluation that decides whether a small model is good enough. Trained models and datasets are published by
 [Mikan Research on Hugging Face](https://huggingface.co/mikan-research).
 
 ## Getting started
