@@ -1,0 +1,11 @@
+{{- if not .Values.existingConfigMap }}
+{{- if not .Values.routerConfig }}{{ fail "set routerConfig (router.json from `mikan route config`) or existingConfigMap" }}{{ end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "mikan-router.fullname" . }}
+  labels: {{- include "mikan-router.labels" . | nindent 4 }}
+data:
+  router.json: |
+    {{- .Values.routerConfig | toPrettyJson | nindent 4 }}
+{{- end }}

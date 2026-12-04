@@ -1,0 +1,40 @@
+{
+  "name": "request-last-assistant-bypass",
+  "task": {
+    "kind": "labels",
+    "labels": [
+      "card_lost",
+      "refund",
+      "top_up"
+    ]
+  },
+  "route": {
+    "aggregate": "min",
+    "threshold": -0.05
+  },
+  "input_prefix": "",
+  "input_suffix": "",
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": "x"
+      },
+      {
+        "role": "assistant",
+        "content": "y"
+      }
+    ]
+  },
+  "student": {
+    "content": "refund",
+    "logprobs": [
+      -0.001,
+      -0.002
+    ]
+  },
+  "expect": {
+    "bypass": "last_message_not_user",
+    "route": "bypass"
+  }
+}

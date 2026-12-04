@@ -1,0 +1,49 @@
+{
+  "name": "request-content-parts",
+  "task": {
+    "kind": "labels",
+    "labels": [
+      "card_lost",
+      "refund",
+      "top_up"
+    ]
+  },
+  "route": {
+    "aggregate": "min",
+    "threshold": -0.05
+  },
+  "input_prefix": "",
+  "input_suffix": "",
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "where is "
+          },
+          {
+            "type": "text",
+            "text": "my refund "
+          }
+        ]
+      }
+    ]
+  },
+  "student": {
+    "content": "refund",
+    "logprobs": [
+      -0.001,
+      -0.002
+    ]
+  },
+  "expect": {
+    "bypass": null,
+    "student_input": "where is my refund",
+    "answer": "refund",
+    "valid": true,
+    "score": -0.002,
+    "route": "student"
+  }
+}

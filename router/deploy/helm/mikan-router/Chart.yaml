@@ -1,0 +1,6 @@
+apiVersion: v2
+name: mikan-router
+description: Student-first, API-fallback router for a Mikan student (OpenAI-compatible).
+type: application
+version: 0.1.0
+appVersion: "0.3.0"

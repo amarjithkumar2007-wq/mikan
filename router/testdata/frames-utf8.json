@@ -1,0 +1,48 @@
+{
+  "name": "frames-utf8",
+  "task": {
+    "kind": "frames",
+    "intents": [
+      "alarm_set",
+      "play_music"
+    ],
+    "slot_types": [
+      "song_name",
+      "time"
+    ]
+  },
+  "route": {
+    "aggregate": "min",
+    "threshold": -0.05
+  },
+  "input_prefix": "",
+  "input_suffix": "",
+  "request": {
+    "model": "api-model",
+    "messages": [
+      {
+        "role": "system",
+        "content": "You classify customer messages into exactly one intent.\n\nIntents:\n- card_lost\n- refund\n- top_up"
+      },
+      {
+        "role": "user",
+        "content": "where is my refund"
+      }
+    ]
+  },
+  "student": {
+    "content": "{\"intent\": \"play_music\", \"slots\": [{\"type\": \"song_name\", \"value\": \"caf\\u00e9 \\u6771\\u4eac\"}]}",
+    "logprobs": [
+      -0.001,
+      -0.002
+    ]
+  },
+  "expect": {
+    "bypass": null,
+    "student_input": "where is my refund",
+    "answer": "{\"intent\": \"play_music\", \"slots\": [{\"type\": \"song_name\", \"value\": \"caf\\u00e9 \\u6771\\u4eac\"}]}",
+    "valid": true,
+    "score": -0.002,
+    "route": "student"
+  }
+}

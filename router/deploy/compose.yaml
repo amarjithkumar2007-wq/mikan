@@ -1,0 +1,27 @@
+# Student (vLLM, OpenAI-compatible, with logprobs) behind the router; the API is the upstream.
+#   mikan route config ... --student-url http://student:8000/v1 --out deploy/router.json
+#   MIKAN_STUDENT_MODEL=<hf repo of the W4A16 student> docker compose -f router/deploy/compose.yaml up
+services:
+  student:
+    image: vllm/vllm-openai:v0.13.0
+    command: ["--model", "${MIKAN_STUDENT_MODEL:?set MIKAN_STUDENT_MODEL}", "--served-model-name", "student",
+              "--max-model-len", "2048", "--max-logprobs", "1"]
+    deploy:
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 10s
+      retries: 60
+  router:
+    build: ..
+    ports: ["8080:8080"]
+    volumes: ["./router.json:/etc/mikan/router.json:ro"]
+    environment:
+      MIKAN_STUDENT_URL: http://student:8000/v1
+      # set to pass a server-side key instead of the client's (and name it in router.json: upstream.api_key_env)
+      UPSTREAM_API_KEY: ${UPSTREAM_API_KEY:-}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    depends_on:
+      student: {condition: service_healthy}

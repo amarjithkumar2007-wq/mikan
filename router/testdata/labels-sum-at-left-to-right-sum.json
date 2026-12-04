@@ -1,0 +1,47 @@
+{
+  "name": "labels-sum-at-left-to-right-sum",
+  "task": {
+    "kind": "labels",
+    "labels": [
+      "card_lost",
+      "refund",
+      "top_up"
+    ]
+  },
+  "route": {
+    "aggregate": "sum",
+    "threshold": -0.6500000000000001
+  },
+  "input_prefix": "",
+  "input_suffix": "",
+  "request": {
+    "model": "api-model",
+    "messages": [
+      {
+        "role": "system",
+        "content": "You classify customer messages into exactly one intent.\n\nIntents:\n- card_lost\n- refund\n- top_up"
+      },
+      {
+        "role": "user",
+        "content": "where is my refund"
+      }
+    ]
+  },
+  "student": {
+    "content": "card_lost",
+    "logprobs": [
+      -0.1,
+      -0.2,
+      -0.3,
+      -0.05
+    ]
+  },
+  "expect": {
+    "bypass": null,
+    "student_input": "where is my refund",
+    "answer": "card_lost",
+    "valid": true,
+    "score": -0.6500000000000001,
+    "route": "student"
+  }
+}
