@@ -1,0 +1,15 @@
+# Task inferred by `mikan distil` from 12301 logged replies. Check the list(s) in data/banking77-logs/,
+# set delta (the non-inferiority margin), then rerun `mikan distil`. The config is then frozen:
+# do not change it afterwards; reports record its SHA-256.
+
+name: banking77-logs
+metric: accuracy
+secondary_metrics: [macro_f1]
+delta: 0.02
+confidence: 0.95
+power: 0.8
+n_boot: 10000
+seed: 0
+
+labels_file: ../data/banking77-logs/labels.txt
+label_source: "golden set sampled from the logs, simulated review against reference answers"

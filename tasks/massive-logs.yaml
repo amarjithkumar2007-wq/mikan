@@ -1,0 +1,16 @@
+# Task inferred by `mikan distil` from 16251 logged replies. Check the list(s) in data/massive-logs/,
+# set delta (the non-inferiority margin), then rerun `mikan distil`. The config is then frozen:
+# do not change it afterwards; reports record its SHA-256.
+
+name: massive-logs
+kind: frames                # replies are JSON frames, scored by mikan.frames
+metric: accuracy            # = exact frame match
+delta: 0.03
+confidence: 0.95
+power: 0.8
+n_boot: 10000
+seed: 0
+
+labels_file: ../data/massive-logs/intents.txt
+slot_types_file: ../data/massive-logs/slot_types.txt
+label_source: "golden set sampled from the logs, simulated review against reference answers"

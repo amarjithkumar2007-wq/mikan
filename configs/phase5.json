@@ -1,0 +1,4 @@
+[
+  {"name": "sft-massive-logs-qwen3-0.6b", "gpu": 0, "model": "Qwen/Qwen3-0.6B", "task": "massive-logs", "teacher_dir": "massive-logs-api", "targets": "teacher", "eval_batch": 96},
+  {"name": "sft-banking77-logs-qwen3-0.6b", "gpu": 1, "model": "Qwen/Qwen3-0.6B", "task": "banking77-logs", "teacher_dir": "banking77-logs-api", "targets": "teacher", "eval_batch": 96}
+]
