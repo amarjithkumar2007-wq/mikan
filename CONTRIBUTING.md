@@ -58,12 +58,18 @@ uv run mikan-eval report --task tasks/massive.yaml --gold data/massive/golden.js
     --a runs/my-teacher/golden_preds.jsonl --b runs/grpo-1.7b/golden_preds.jsonl --out reports/grpo-1.7b
 ```
 
+Other datasets and languages use the same commands: `python -m mikan.data.massive --locale de-DE --out data/massive-de`
+prepares any MASSIVE locale (retrieval splits unspaced scripts such as Japanese into characters), and
+`python -m mikan.data.fewnerd` prepares Few-NERD entity extraction as a `json` task. Long teacher runs can be split
+across two sessions with the `train_part1` / `train_part2` subsets (see [docs/reference.md](docs/reference.md)).
+
 `mikan.train.kaggle_job push|status|pull` runs a grid of these (a JSON list in `configs/`) on a private Kaggle
 T4 x2 kernel on your own account. On a T4 use fp16 only, and `--batch 16 --eval-batch 16` for 4B.
 
 **Students from other model families.** The published students are Qwen3, but SFT takes the end-of-turn token the
 student learns to emit from the model's own chat template (`end_of_turn` in `mikan/train/examples.py`), so it
-matches the token generation stops on. Two limits remain: the template must accept a system message, which every
+matches the token generation stops on, and `enable_thinking=False` is passed only when the template declares it
+(`thinking_kwargs`), so templates without a thinking switch, such as SmolLM2's, render unchanged. Two limits remain: the template must accept a system message, which every
 student prompt starts with (Gemma 3, Llama 3.2 and SmolLM2 do; Gemma 2 does not), and GGUF evaluation in
 `mikan/serve/gguf.py` still writes Qwen3's prompt format by hand (#10).
 
@@ -139,15 +145,18 @@ Open a "New task" issue first so the margin can be agreed before any runs. A tas
 
 1. **A narrow, checkable output** (a label, extracted fields, or JSON against a schema), a **verified test set**
    (ground truth or human-checked, never teacher outputs) and a licence that allows sharing derived labels.
-2. **`mikan/data/<task>.py`**, following `banking77.py` (labels) or `massive.py` (frames): download the source and
-   record its URL and SHA-256 in `manifest.json`; write `train`, `val`, `fewshot` and `golden` as JSON Lines
-   `{"id", "text", "label"}` (frames add `"frame"`) plus the label list; remove train/val items that appear in
-   golden; use a fixed seed.
+2. **`mikan/data/<task>.py`**, following `banking77.py` (labels), `massive.py` (frames) or `fewnerd.py` (`json`):
+   download the source and record its URL and SHA-256 in `manifest.json`; write `train`, `val`, `fewshot` and
+   `golden` as JSON Lines `{"id", "text", "label"}` (frames add `"frame"`; `json` tasks use `{"id", "text", "json"}`)
+   plus the label list or, for `json`, a `schema.json` in the supported JSON Schema subset; remove train/val items
+   that appear in golden; use a fixed seed.
 3. **`tasks/<task>.yaml`**, written before any outputs exist. Check power first:
    `uv run mikan-eval power --n <golden size> --disagreement <guess> --delta <δ>`. Copy `tasks/banking77.yaml`
-   (labels) or `tasks/massive.yaml` (frames) and set the metric and `delta`.
-4. **A checker** for valid and correct outputs: exact label match, or `mikan/frames.py` for frames (also the GRPO
-   reward). Teacher prompts are in `mikan/prompts.py`, the student prompt in `mikan/train/examples.py`.
+   (labels), `tasks/massive.yaml` (frames) or `tasks/fewnerd.yaml` (`json`, with `schema_file`) and set the metric
+   and `delta`.
+4. **A checker** for valid and correct outputs: exact label match, `mikan/frames.py` for frames, or
+   `mikan/jsontask.py` for any `json` schema (validity, exact match, field F1, grounding and the GRPO reward). A
+   `json` task needs no new checker code, only its schema. Teacher prompts are in `mikan/prompts.py`, the student prompt in `mikan/train/examples.py`.
 5. **Tests** for split sizes, leakage removal, the checker and config loading, skipping when data is absent.
 
 The record formats, config keys and scoring rules are in [docs/reference.md](docs/reference.md).
