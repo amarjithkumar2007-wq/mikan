@@ -89,13 +89,42 @@ def predict(
     }
 
 
+def build_job(data, names: list[str], shots: int, retrieved: int, constrained: bool = True,
+              max_model_len: int = 0) -> dict:
+    """Everything a teacher run needs before the model loads: task setup, split rows, input texts, the prompt
+    (one shared system prompt, or one per item with ``retrieved`` nearest examples), the context length and the
+    prompt hash. Used by this CLI (Kaggle) and by ``mikan.intake.modal_predict``, so both build identical prompts."""
+    from pathlib import Path
+
+    from ..prompts import prompt_sha256, retrieved_systems, task_setup
+    from .runs import load_split
+
+    data = Path(data)
+    setup = task_setup(data, 0 if retrieved else shots, constrained)
+    rows = {n: load_split(data, n) for n in names}
+    texts = [r["text"] for n in names for r in rows[n]]
+    if retrieved:
+        if setup["kind"] not in ("frames", "json"):
+            raise ValueError("--retrieved is implemented for frames and json tasks")
+        system = retrieved_systems(data, [r for n in names for r in rows[n]], retrieved)
+    else:
+        system = setup["system"]
+    longest = max(system, key=len) if isinstance(system, list) else system
+    max_len = max_model_len
+    if not max_len:
+        max_len = 4096
+        while max_len < len(longest) // 3 + 1024:
+            max_len *= 2
+    return {"setup": setup, "rows": rows, "texts": texts, "system": system, "max_len": max_len,
+            "prompt_sha256": prompt_sha256("\n\x00".join(system) if isinstance(system, list) else system)}
+
+
 def main(argv: list[str] | None = None) -> int:
     import argparse
     import json
     from pathlib import Path
 
-    from ..prompts import prompt_sha256, retrieved_systems, task_setup
-    from .runs import load_split, write_run
+    from .runs import write_run
 
     p = argparse.ArgumentParser(description="Batch predictions with a local vLLM install")
     p.add_argument("--model", required=True)
@@ -115,23 +144,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--attention-backend", default=None, help="e.g. TRITON_ATTN on T4 (no JIT build)")
     args = p.parse_args(argv)
 
-    data = Path(args.data)
-    setup = task_setup(data, 0 if args.retrieved else args.shots, not args.free)
     names = [x.strip() for x in args.splits.split(",") if x.strip()]
-    rows = {n: load_split(data, n) for n in names}
-    texts = [r["text"] for n in names for r in rows[n]]
-    if args.retrieved:
-        if setup["kind"] not in ("frames", "json"):
-            raise SystemExit("--retrieved is implemented for frames and json tasks")
-        system = retrieved_systems(data, [r for n in names for r in rows[n]], args.retrieved)
-    else:
-        system = setup["system"]
-    longest = max(system, key=len) if isinstance(system, list) else system
-    max_len = args.max_model_len
-    if not max_len:
-        max_len = 4096
-        while max_len < len(longest) // 3 + 1024:
-            max_len *= 2
+    try:
+        job = build_job(Path(args.data), names, args.shots, args.retrieved, not args.free, args.max_model_len)
+    except ValueError as e:
+        raise SystemExit(str(e)) from None
+    setup, rows, texts, system, max_len = job["setup"], job["rows"], job["texts"], job["system"], job["max_len"]
     max_tokens = args.max_tokens or setup["max_tokens"]
     result = predict(args.model, system, texts, setup["choices"], json_schema=setup["json_schema"],
                      max_tokens=max_tokens, max_model_len=max_len, dtype=args.dtype,
@@ -140,7 +158,7 @@ def main(argv: list[str] | None = None) -> int:
     meta = {
         "model": args.model, "shots": 0 if args.retrieved else args.shots, "retrieved_k": args.retrieved,
         "constrained": not args.free, "kind": setup["kind"],
-        "prompt_sha256": prompt_sha256("\n\x00".join(system) if isinstance(system, list) else system),
+        "prompt_sha256": job["prompt_sha256"],
         "tensor_parallel_size": args.tp, "dtype": args.dtype,
         **{k: v for k, v in result.items() if k != "preds"},
     }

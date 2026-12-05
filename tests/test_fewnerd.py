@@ -121,3 +121,24 @@ def test_teacher_parts_boundary(tmp_path):
     (tmp_path / "parts.json").write_text('{"train_part1_end": 0}')
     with pytest.raises(ValueError):
         load_split(tmp_path, "train_part1")
+
+
+def test_modal_batch_builds_the_same_prompts_as_kaggle(tmp_path):
+    """The Modal batch job rebuilds prompts from shipped files; they must hash like the local (Kaggle) build."""
+    pytest.importorskip("modal")
+    from mikan.intake.modal_predict import ship_files
+    from mikan.intake.vllm_predict import build_job
+
+    d = Path(__file__).resolve().parents[1] / "data" / "fewnerd"
+    if not (d / "retrieved.jsonl").exists():
+        pytest.skip("Few-NERD not prepared")
+    local = build_job(d, ["smoke"], 0, 8)
+    remote_dir = tmp_path / d.name
+    remote_dir.mkdir()
+    for name, blob in ship_files(d).items():
+        (remote_dir / name).write_bytes(blob)
+    remote = build_job(remote_dir, ["smoke"], 0, 8)
+    assert remote["prompt_sha256"] == local["prompt_sha256"] and remote["texts"] == local["texts"]
+    assert len(local["system"]) == 50 and remote["max_len"] == local["max_len"]
+    with pytest.raises(ValueError):
+        build_job(Path(__file__).resolve().parents[1] / "data" / "banking77", ["smoke"], 1, 8)
