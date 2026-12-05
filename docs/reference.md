@@ -45,7 +45,7 @@ With `power --json`, stdout contains one JSON object with the inputs and power e
 | Command | Needs | Main flags |
 |---|---|---|
 | `python -m mikan.intake.vllm_predict` | vLLM | `--model`, `--data`, `--splits`, `--shots` or `--retrieved`, `--free` (unconstrained), `--dtype`, `--tp`, `--quantization`, `--attention-backend`, `--max-model-len`, `--max-tokens`, `--gpu-mem`, `--out` |
-| `modal run -m mikan.intake.modal_predict` | Modal account | `--splits`, `--role teacher\|student`, `--model`, `--shots`, `--data-dir`, `--out-dir` |
+| `modal run -m mikan.intake.modal_predict` | Modal account | `--splits`, `--role teacher\|student`, `--model`, `--shots` or `--retrieved`, `--data-dir`, `--out-dir`, `--max-tokens`; `--background` (with `modal run --detach`) spawns the teacher job and returns, its result kept in the `mikan-runs` Volume; `--collect --out-dir DIR` scores it and writes the run folder, or reports that it is still running |
 | `python -m mikan.train.sft` | Unsloth | `--data`, `--task`, `--teacher-dir`, `--model`, `--targets teacher\|gold`, `--n-train`, `--epochs`, `--lr`, `--rank`, `--batch`, `--eval-batch`, `--max-seq`, `--max-new`, `--load-in-4bit`, `--eval-limit`, `--seed`, `--out` |
 | `python -m mikan.train.grpo` | Unsloth | `--data`, `--task`, `--teacher-dir`, `--targets`, `--model`, `--adapter`, `--n-prompts`, `--prompt-offset`, `--steps`, `--num-generations`, `--prompts-per-step`, `--lr`, `--temperature`, `--max-completion`, `--eval-every`, `--eval-batch`, `--eval-limit`, `--out` |
 | `python -m mikan.route.score` | Unsloth | `--model`, `--adapter`, `--task`, `--split`, `--calib-outside` (train items after the first N used for training), `--batch`, `--max-new`, `--limit`, `--out` |
