@@ -15,6 +15,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from .. import frames as fr
+from .. import jsontask as jt
 from ..eval.power import min_detectable_margin, required_n
 from ..intake.logs import normalize_text
 
@@ -25,6 +26,18 @@ def stratum(output: str, kind: str, schema: dict) -> str:
     if kind == "frames":
         f = fr.parse(output, schema["intents"], schema["slot_types"])
         return f["intent"] if f else INVALID
+    if kind == "json":
+        obj = jt.parse(output, schema)
+        if obj is None:
+            return INVALID
+        props = schema.get("properties", {})
+        for k in sorted(props):
+            if "enum" in props[k] and k in obj:
+                return f"{k}={obj[k]}"
+        for k in sorted(props):
+            if isinstance(obj.get(k), list):
+                return f"{k}:nonempty" if obj[k] else f"{k}:empty"
+        return "valid"
     out = output.strip()
     return out if out in schema["labels"] else INVALID
 
@@ -71,9 +84,11 @@ def read_jsonl(path: Path) -> list[dict]:
 
 
 def check_answer(answer: str, kind: str, schema: dict) -> dict | str | None:
-    """The answer as a gold value (a label string, or a frame dict), or None if it is outside the schema."""
+    """The answer as a gold value (label string, frame dict, or JSON value), or None if outside the schema."""
     if kind == "frames":
         return fr.parse(answer, schema["intents"], schema["slot_types"])
+    if kind == "json":
+        return jt.parse(answer, schema)
     a = answer.strip()
     return a if a in schema["labels"] else None
 
@@ -82,15 +97,20 @@ def same_answer(api_output: str, gold, kind: str, schema: dict) -> bool:
     api = check_answer(api_output, kind, schema)
     if api is None:
         return False
-    return fr.exact_match(api, gold) if kind == "frames" else api == gold
+    if kind == "frames":
+        return fr.exact_match(api, gold)
+    if kind == "json":
+        return jt.exact_match(api, gold, schema)
+    return api == gold
 
 
 def load_reference(path: Path, kind: str, schema: dict) -> dict[str, object]:
-    """A reference answer file for scripted review: ``{"text", "label"}`` or ``{"text", "frame"}`` lines,
+    """A reference answer file for scripted review: ``{"text", "label"|"frame"|"json"}`` lines,
     keyed by normalised text."""
     ref: dict[str, object] = {}
     for r in read_jsonl(path):
-        gold = check_answer(json.dumps(r["frame"]) if kind == "frames" else r["label"], kind, schema)
+        raw = json.dumps(r["frame"]) if kind == "frames" else json.dumps(r["json"]) if kind == "json" else r["label"]
+        gold = check_answer(raw, kind, schema)
         if gold is None:
             raise ValueError(f"{path}: reference answer for {r['text']!r} is outside the task schema")
         ref[normalize_text(r["text"])] = gold
@@ -115,7 +135,7 @@ def _show(item: dict, i: int, n: int, kind: str, schema: dict) -> None:
 def ask(item: dict, i: int, n: int, kind: str, schema: dict, read=input) -> dict | None:
     """One interactive decision; None means quit (progress so far is kept)."""
     _show(item, i, n, kind, schema)
-    hint = "frame JSON" if kind == "frames" else "the correct label"
+    hint = "frame JSON" if kind == "frames" else "JSON" if kind == "json" else "the correct label"
     while True:
         cmd = read(f"  [Enter] accept · type {hint} to fix · s skip · q quit > ").strip()
         if cmd == "q":
@@ -134,7 +154,7 @@ def ask(item: dict, i: int, n: int, kind: str, schema: dict, read=input) -> dict
                 close = [lab for lab in schema["labels"] if cmd.lower() in lab.lower()][:8]
                 print("  not a label" + (f"; did you mean: {', '.join(close)}" if close else ""))
             else:
-                print("  not a valid frame for this schema")
+                print(f"  not valid {kind} for this schema")
             continue
         return {"id": item["id"], "decision": "fixed", "gold": gold}
 

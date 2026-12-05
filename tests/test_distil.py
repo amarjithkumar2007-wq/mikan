@@ -54,14 +54,19 @@ def test_infer_kinds():
     fr_out = infer([json.dumps(frame("alarm_set", [("time", "9")]))] * 9 + ["junk"])
     assert fr_out["kind"] == "frames" and fr_out["intents"] == {"alarm_set": 9} and fr_out["invalid"] == 1
     assert infer([f"free text answer number {i}" for i in range(50)])["kind"] == "unsupported"
-    assert "Phase 7" in infer([json.dumps({"name": f"x{i}"}) for i in range(20)])["reason"]
+    js_out = infer([json.dumps({"name": f"x{i}", "kind": ["a", "b"][i % 2]}) for i in range(20)])
+    assert js_out["kind"] == "json" and js_out["valid"] == 20
+    assert js_out["schema"]["properties"]["name"] == {"type": "string", "minLength": 1}
+    assert js_out["schema"]["properties"]["kind"] == {"type": "string", "enum": ["a", "b"]}
+    assert infer([json.dumps({"x": f"s{i}" if i % 2 else i}) for i in range(20)])["kind"] == "unsupported"
     assert "delta: null" in draft_yaml("t", infer(["a", "b", "a", "b"]), 4, "src", None)
+    assert "schema_file: ../data/t/schema.json" in draft_yaml("t", js_out, 20, "src", None)
 
 
 def test_default_assumed_disagreement_depends_on_kind():
     from mikan.distil.workspace import ASSUMED_DISAGREEMENT
 
-    assert ASSUMED_DISAGREEMENT == {"labels": 0.15, "frames": 0.25}
+    assert ASSUMED_DISAGREEMENT == {"labels": 0.15, "frames": 0.25, "json": 0.25}
     # the frames default sizes a larger golden set than the labels default at the same margin
     assert gd.sample_size(0.25, 0.03, 0, 0.8, 0.95, 10**6, 1)["n"] > gd.sample_size(0.15, 0.03, 0, 0.8, 0.95, 10**6, 1)["n"]
 
@@ -138,6 +143,44 @@ def test_distil_end_to_end(tmp_path, group, ref, kind):
         ws.freeze()
 
 
+def test_distil_json_end_to_end(tmp_path):
+    rng = random.Random(0)
+    lines, refs = [], []
+    sys_prompt = "Extract entities as JSON."
+    for i in range(400):
+        kind = "person" if i % 2 else "location"
+        ent = {"type": kind, "text": f"Name{i}"}
+        gold = {"entities": [ent]}
+        text = f"Sentence {i} mentions Name{i}"
+        out = {"entities": []} if rng.random() < 0.1 else gold
+        lines.append(chat(sys_prompt, text, json.dumps(out)))
+        refs.append({"text": text, "json": gold})
+    logs = tmp_path / "json_logs.jsonl"
+    ref_path = tmp_path / "ref_json.jsonl"
+    logs.write_text("".join(json.dumps(x) + "\n" for x in lines))
+    ref_path.write_text("".join(json.dumps(x) + "\n" for x in refs))
+
+    ws = Workspace("j", tmp_path)
+    opts = Options(logs=[logs], requests=[], reference=ref_path)
+    code, out = run(ws, opts)
+    assert code == WAIT and "set delta" in out and ws.kind() == "json"
+    ws.task_yaml.write_text(ws.task_yaml.read_text().replace("delta: null", "delta: 0.05"))
+    code, out = run(ws, opts)
+    assert code == WAIT and "kaggle_job push" in out, out
+
+    student = tmp_path / "student_golden.jsonl"
+    student.write_text((ws.api_dir / "golden_preds.jsonl").read_text())
+    opts.student_preds = student
+    code, out = run(ws, opts)
+    assert code == DONE and "report: PASS" in out, out
+    report = json.loads((tmp_path / "reports" / "j" / tmp_path.name / "report.json").read_text())
+    assert report["kind"] == "json" and report["decision"] == "PASS"
+
+    (ws.task_dir / "schema.json").write_text("{}\n")
+    with pytest.raises(ValueError, match="changed after the task was frozen"):
+        ws.freeze()
+
+
 def test_cli_distil_and_logs(tmp_path, capsys):
     logs = make_logs(tmp_path, n=120)
     assert main(["logs", str(logs)]) == 0
@@ -178,3 +221,15 @@ def test_student_prompt_comes_from_the_task(tmp_path):
     task = load_task(tmp_path, "t", "gold")
     assert task["system"] == "Own prompt."
     assert student_messages("x", task["kind"], task["system"])[0]["content"] == "Own prompt."
+
+
+def test_infer_json_with_optional_null_fields():
+    rows = [{"type": "ab"[i % 2], "date": None if i % 3 == 0 else f"day {i}"} for i in range(12)]
+    out = infer([json.dumps(r) for r in rows])
+    assert out["kind"] == "json" and out["valid"] == len(rows)
+    props = out["schema"]["properties"]
+    assert props["date"]["type"] == ["string", "null"]
+    assert props["type"] == {"type": "string", "enum": ["a", "b"]}
+    enum_null = infer([json.dumps({"type": t, "note": f"n{i}"}) for i, t in enumerate(["a", "b", None] * 4)])
+    assert enum_null["kind"] == "json" and enum_null["valid"] == 12
+    assert enum_null["schema"]["properties"]["type"] == {"type": ["string", "null"], "enum": ["a", "b", None]}

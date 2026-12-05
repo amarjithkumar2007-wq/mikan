@@ -35,11 +35,12 @@ from .infer import draft_yaml, infer, rare
 DEFAULT_SYSTEMS = {
     "labels": "Classify the input into exactly one of the task's labels. Reply with the label only.",
     "frames": "Parse the input into a JSON frame with its intent and slots. Reply with the JSON only.",
+    "json": "Extract the requested fields into a JSON object matching the task schema. Reply with the JSON only.",
 }
 DONE, WAIT = 0, 3
-# Assumed API-student disagreement for sizing the golden set when none is given. Exact frame match is stricter than
-# a label, so students disagree with the teacher more often (20-22% for passing MASSIVE students, 6-8% on Banking77).
-ASSUMED_DISAGREEMENT = {"labels": 0.15, "frames": 0.25}
+# Assumed API-student disagreement for sizing the golden set when none is given. Exact frame/JSON match is
+# stricter than a label, so students disagree with the teacher more often (20-25% on structured outputs vs 6-8% on labels).
+ASSUMED_DISAGREEMENT = {"labels": 0.15, "frames": 0.25, "json": 0.25}
 
 
 class Wait(Exception):
@@ -104,16 +105,24 @@ class Workspace:
 
     # --- shared helpers ---------------------------------------------------------------------------------
     def kind(self) -> str:
-        return "frames" if (self.task_dir / "slot_types.txt").exists() else "labels"
+        if (self.task_dir / "slot_types.txt").exists():
+            return "frames"
+        if (self.task_dir / "schema.json").exists():
+            return "json"
+        return "labels"
 
     def schema(self) -> dict:
-        if self.kind() == "frames":
+        k = self.kind()
+        if k == "frames":
             return {"intents": set(_lines(self.task_dir / "intents.txt")),
                     "slot_types": set(_lines(self.task_dir / "slot_types.txt"))}
+        if k == "json":
+            return json.loads((self.task_dir / "schema.json").read_text(encoding="utf-8"))
         return {"labels": set(_lines(self.task_dir / "labels.txt"))}
 
     def frozen_files(self) -> list[Path]:
-        names = ["intents.txt", "slot_types.txt"] if self.kind() == "frames" else ["labels.txt"]
+        k = self.kind()
+        names = ["intents.txt", "slot_types.txt"] if k == "frames" else ["schema.json"] if k == "json" else ["labels.txt"]
         return [self.task_yaml, *(self.task_dir / n for n in names), self.task_dir / "student_system.txt"]
 
     def load_records(self) -> list[dict]:
@@ -192,9 +201,18 @@ class Workspace:
             (self.task_dir / "intents.txt").write_text("\n".join(result["intents"]) + "\n", encoding="utf-8")
             (self.task_dir / "slot_types.txt").write_text("\n".join(result["slot_types"]) + "\n", encoding="utf-8")
             flagged = {"intents": rare(result["intents"]), "slot_types": rare(result["slot_types"])}
+            sizes = {k: len(result[k]) for k in ("intents", "slot_types")}
+        elif result["kind"] == "json":
+            (self.task_dir / "schema.json").write_text(
+                json.dumps(result["schema"], indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+            )
+            flagged = {k: rare(v) for k, v in result.get("enums", {}).items() if rare(v)}
+            sizes = {"properties": len(result["schema"].get("properties", {})),
+                     "enums": len(result.get("enums", {}))}
         else:
             (self.task_dir / "labels.txt").write_text("\n".join(result["labels"]) + "\n", encoding="utf-8")
             flagged = {"labels": rare(result["labels"])}
+            sizes = {"labels": len(result["labels"])}
         system = opts.student_system or DEFAULT_SYSTEMS[result["kind"]]
         (self.task_dir / "student_system.txt").write_text(system.strip() + "\n", encoding="utf-8")
         _write_json(self.intake / "inference.json", {**result, "rare": flagged})
@@ -203,8 +221,6 @@ class Workspace:
             if opts.reference else "golden set sampled from the logs, every answer reviewed by a person")
         self.task_yaml.parent.mkdir(parents=True, exist_ok=True)
         self.task_yaml.write_text(draft_yaml(self.name, result, len(records), source, opts.delta), encoding="utf-8")
-        sizes = ({k: len(result[k]) for k in ("intents", "slot_types")} if result["kind"] == "frames"
-                 else {"labels": len(result["labels"])})
         msg = f"infer: {result['kind']} task {sizes}, {result['invalid']} invalid replies; draft {self.task_yaml}"
         if any(flagged.values()):
             msg += f"; seen fewer than 3 times: {flagged}"
@@ -281,6 +297,8 @@ class Workspace:
         def row(rec: dict, gold) -> dict:
             if kind == "frames":
                 return {"id": rec["id"], "text": rec["text"], "label": gold["intent"], "frame": gold}
+            if kind == "json":
+                return {"id": rec["id"], "text": rec["text"], "json": gold}
             return {"id": rec["id"], "text": rec["text"], "label": gold}
 
         golden = [row(records[c["id"]], decisions[c["id"]]["gold"]) for c in candidates
