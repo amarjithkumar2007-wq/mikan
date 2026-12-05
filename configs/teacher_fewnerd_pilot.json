@@ -1,0 +1,11 @@
+{
+  "data": "fewnerd",
+  "tp": 2,
+  "attention_backend": "TRITON_ATTN",
+  "candidates": [{"model": "JunHowie/Qwen3-30B-A3B-Instruct-2507-GPTQ-Int4"}],
+  "probe": {"splits": "smoke", "retrieved": 8},
+  "runs": [
+    {"name": "fewnerd-teacher-3shot", "splits": "pilot", "shots": 3},
+    {"name": "fewnerd-teacher-knn8", "splits": "pilot", "retrieved": 8}
+  ]
+}

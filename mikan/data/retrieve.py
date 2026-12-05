@@ -21,11 +21,22 @@ from pathlib import Path
 import numpy as np
 from scipy import sparse
 
-_TOKEN = re.compile(r"[a-z0-9']+")
+_TOKEN = re.compile(r"(?:[^\W_]|')+")  # letters, digits, apostrophes: on ASCII text exactly the old [a-z0-9']+
+_CJK = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]+")
 
 
 def ngrams(text: str) -> list[str]:
-    words = _TOKEN.findall(text.lower())
+    """Word 1-2 grams, plus CJK character 1-2 grams so unspaced Japanese/Chinese retrieves cleanly."""
+    lower = text.lower()
+    words: list[str] = []
+    for tok in _TOKEN.findall(lower):
+        if _CJK.search(tok):
+            for run in _CJK.findall(tok):
+                words.extend(run)
+            rest = _CJK.sub(" ", tok).split()
+            words.extend(rest)
+        else:
+            words.append(tok)
     return words + [f"{a} {b}" for a, b in zip(words, words[1:])]
 
 

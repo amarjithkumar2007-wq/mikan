@@ -32,7 +32,7 @@ from ..frames import grounded, parse_annotation
 from .banking77 import _sha256, normalize_text, write_jsonl
 
 SOURCE = "https://amazon-massive-nlu-dataset.s3.amazonaws.com/amazon-massive-dataset-1.1.tar.gz"
-MEMBER = "1.1/data/en-US.jsonl"
+MEMBER = "1.1/data/{locale}.jsonl"
 
 
 def download(dest: Path) -> Path:
@@ -44,9 +44,16 @@ def download(dest: Path) -> Path:
     return dest
 
 
-def read_records(tar_path: Path) -> list[dict]:
+def read_records(tar_path: Path, locale: str = "en-US") -> list[dict]:
+    member = MEMBER.format(locale=locale)
     with tarfile.open(tar_path) as tar:
-        lines = tar.extractfile(MEMBER).read().decode("utf-8").splitlines()
+        try:
+            extracted = tar.extractfile(member)
+        except KeyError:
+            raise ValueError(f"locale {locale!r} not found in {tar_path} ({member})") from None
+        if extracted is None:
+            raise ValueError(f"locale {locale!r} not found in {tar_path} ({member})")
+        lines = extracted.read().decode("utf-8").splitlines()
     out = []
     for line in lines:
         r = json.loads(line)
@@ -125,9 +132,10 @@ def make_splits(records: list[dict], seed: int = 0, fewshot_per_intent: int = 3)
     return splits, stats
 
 
-def prepare(out: Path, seed: int = 0, fewshot_per_intent: int = 3) -> dict:
-    tar_path = download(out / "raw" / "amazon-massive-dataset-1.1.tar.gz")
-    records = read_records(tar_path)
+def prepare(out: Path, seed: int = 0, fewshot_per_intent: int = 3, locale: str = "en-US",
+            raw_dir: Path | None = None) -> dict:
+    tar_path = download((raw_dir or (out / "raw")) / "amazon-massive-dataset-1.1.tar.gz")
+    records = read_records(tar_path, locale=locale)
     intents = sorted({r["label"] for r in records})
     slot_types = sorted({s["type"] for r in records for s in r["frame"]["slots"]})
     splits, stats = make_splits(records, seed, fewshot_per_intent)
@@ -140,9 +148,10 @@ def prepare(out: Path, seed: int = 0, fewshot_per_intent: int = 3) -> dict:
 
     gold = splits["golden"]
     manifest = {
-        "dataset": "AmazonScience/massive v1.1 (en-US)",
+        "dataset": f"AmazonScience/massive v1.1 ({locale})",
+        "locale": locale,
         "license": "CC-BY-4.0",
-        "source": {"url": SOURCE, "member": MEMBER, "sha256": _sha256(tar_path)},
+        "source": {"url": SOURCE, "member": MEMBER.format(locale=locale), "sha256": _sha256(tar_path)},
         "seed": seed,
         "fewshot_per_intent": fewshot_per_intent,
         "n_intents": len(intents),
@@ -158,12 +167,14 @@ def prepare(out: Path, seed: int = 0, fewshot_per_intent: int = 3) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(description="Prepare MASSIVE en-US splits")
+    p = argparse.ArgumentParser(description="Prepare MASSIVE splits for one locale")
     p.add_argument("--out", default="data/massive")
+    p.add_argument("--locale", default="en-US", help="MASSIVE locale, e.g. en-US, de-DE, ja-JP")
+    p.add_argument("--raw-dir", type=Path, default=None, help="cache raw tarball outside --out (e.g. /tmp/massive-raw)")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--fewshot-per-intent", type=int, default=3)
     args = p.parse_args(argv)
-    m = prepare(Path(args.out), args.seed, args.fewshot_per_intent)
+    m = prepare(Path(args.out), args.seed, args.fewshot_per_intent, locale=args.locale, raw_dir=args.raw_dir)
     print(json.dumps({k: v for k, v in m.items() if k not in ("files_sha256", "source")}, indent=2))
     return 0
 

@@ -1,0 +1,19 @@
+# Pre-registered evaluation for Few-NERD (8 coarse entity types, general JSON kind).
+# Fix these values before any teacher or student output exists and do not change them
+# afterwards; reports record this file's SHA-256.
+
+name: fewnerd-coarse
+kind: json                  # outputs are JSON objects, scored by mikan.jsontask
+metric: accuracy            # = exact JSON match (entities multiset, text case/ws-insensitive, type exact)
+delta: 0.03                 # non-inferiority margin: 3 exact-match points (see the power note below)
+confidence: 0.95
+power: 0.8
+n_boot: 10000
+seed: 0
+
+# Power note: golden is a 3,000-item seeded sample from the official supervised test split.
+# At 80% power this resolves 2.56 points at 25% disagreement and 2.80 points at 30%
+# disagreement (required_n = 2,617 at 30% disagreement).
+
+schema_file: ../data/fewnerd/schema.json
+label_source: "DFKI-SLT/few-nerd supervised official test split (3,000-item seeded sample, ground-truth coarse entities)"

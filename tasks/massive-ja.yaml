@@ -1,0 +1,16 @@
+# Pre-registered evaluation for MASSIVE ja-JP frames (intent + slots). Fix these values before
+# any teacher or student output exists and do not change them afterwards; reports record this
+# file's SHA-256.
+
+name: massive-ja-frames
+kind: frames                # outputs are JSON frames, scored by mikan.frames
+metric: accuracy            # = exact frame match (intent and every (slot type, value) pair)
+delta: 0.03                 # non-inferiority margin: 3 exact-match points
+confidence: 0.95
+power: 0.8
+n_boot: 10000
+seed: 0
+
+labels_file: ../data/massive-ja/intents.txt
+slot_types_file: ../data/massive-ja/slot_types.txt
+label_source: "MASSIVE v1.1 ja-JP official test split (dataset ground-truth frames)"
