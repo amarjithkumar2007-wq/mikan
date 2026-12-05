@@ -135,6 +135,9 @@ def test_massive_task_config_and_data():
     repo = Path(__file__).resolve().parents[1]
     task = TaskConfig.load(repo / "tasks" / "massive.yaml")
     assert task.kind == "frames" and task.delta == 0.03
+    for slug in ("massive-de", "massive-ja"):
+        t = TaskConfig.load(repo / "tasks" / f"{slug}.yaml")
+        assert t.kind == "frames" and t.delta == 0.03
     golden = repo / "data" / "massive" / "golden.jsonl"
     if not golden.exists():
         pytest.skip("MASSIVE not prepared")

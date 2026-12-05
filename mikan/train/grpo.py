@@ -30,7 +30,10 @@ from pathlib import Path
 from ..frames import grounded, parse
 from ..frames import reward as frame_reward
 from ..intake.runs import write_run
-from .examples import load_task, seeded_order, student_messages
+from ..jsontask import grounded as json_grounded
+from ..jsontask import parse as json_parse
+from ..jsontask import reward as json_reward
+from .examples import load_task, seeded_order, student_messages, thinking_kwargs
 from .gen import greedy
 
 
@@ -51,7 +54,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--prompts-per-step", type=int, default=4)
     p.add_argument("--lr", type=float, default=5e-6)
     p.add_argument("--temperature", type=float, default=1.0)
-    p.add_argument("--max-completion", type=int, default=96)
+    p.add_argument("--max-completion", type=int, default=0, help="0 = 96 frames / 256 json")
     p.add_argument("--eval-every", type=int, default=50)
     p.add_argument("--eval-batch", type=int, default=128)
     p.add_argument("--eval-limit", type=int, default=0)
@@ -81,6 +84,26 @@ def make_rewards(intents: set[str], slot_types: set[str]):
     return [frame, valid, grounded_rate]
 
 
+def make_json_rewards(schema: dict):
+    def _text(c) -> str:
+        return c if isinstance(c, str) else c[0]["content"]
+
+    def json_score(completions, ref, text, **kw) -> list[float]:
+        return [json_reward(_text(c).strip(), json.loads(r), t, schema) for c, r, t in zip(completions, ref, text)]
+
+    def valid(completions, **kw) -> list[float]:
+        return [float(json_parse(_text(c).strip(), schema) is not None) for c in completions]
+
+    def grounded_rate(completions, text, **kw) -> list[float]:
+        out = []
+        for c, t in zip(completions, text):
+            obj = json_parse(_text(c).strip(), schema)
+            out.append(json_grounded(obj, t, schema) if obj is not None else 0.0)
+        return out
+
+    return [json_score, valid, grounded_rate]
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     out = Path(args.out)
@@ -96,11 +119,18 @@ def main(argv: list[str] | None = None) -> int:
     from trl import GRPOConfig, GRPOTrainer
 
     task = load_task(data, args.task, args.targets, args.teacher_dir)
-    if task["kind"] != "frames":
-        raise SystemExit("GRPO needs a frames task (a programmatic reward)")
+    kind = task["kind"]
+    if kind not in ("frames", "json"):
+        raise SystemExit("GRPO needs a frames or json task (a programmatic reward)")
     tdir = data / args.task
-    intents = set((tdir / "intents.txt").read_text().split())
-    types = set((tdir / "slot_types.txt").read_text().split())
+    schema = task.get("schema")
+    max_completion = args.max_completion or (96 if kind == "frames" else 256)
+    if kind == "frames":
+        intents = set((tdir / "intents.txt").read_text().split())
+        types = set((tdir / "slot_types.txt").read_text().split())
+        rewards = make_rewards(intents, types)
+    else:
+        rewards = make_json_rewards(schema)
     order = seeded_order(task["train"], args.seed)  # same order SFT's --n-train prefix uses
     prompts_rows = order[args.prompt_offset : args.prompt_offset + args.n_prompts]
     val, golden = task["val"], task["golden"]
@@ -109,6 +139,8 @@ def main(argv: list[str] | None = None) -> int:
 
     model, tok = FastLanguageModel.from_pretrained(model_name=args.model, max_seq_length=args.max_seq,
                                                    load_in_4bit=False, dtype=None)
+    if tok.pad_token_id is None:
+        tok.pad_token = tok.eos_token
     model = FastLanguageModel.get_peft_model(
         model, r=args.rank, lora_alpha=2 * args.rank, lora_dropout=0.0, bias="none",
         target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
@@ -118,12 +150,14 @@ def main(argv: list[str] | None = None) -> int:
     if getattr(res, "unexpected_keys", None):
         raise SystemExit(f"adapter does not match the model: {res.unexpected_keys[:3]}")
 
+    tk = thinking_kwargs(tok)
+
     def prompt_text(text: str) -> str:
-        return tok.apply_chat_template(student_messages(text, "frames", task["system"]), tokenize=False,
-                                       add_generation_prompt=True, enable_thinking=False)
+        return tok.apply_chat_template(student_messages(text, kind, task["system"]), tokenize=False,
+                                       add_generation_prompt=True, **tk)
 
     def predict(rows: list[dict]) -> list[str]:
-        return greedy(model, tok, [prompt_text(r["text"]) for r in rows], args.eval_batch, args.max_completion,
+        return greedy(model, tok, [prompt_text(r["text"]) for r in rows], args.eval_batch, max_completion,
                       first_line=False)
 
     dataset = Dataset.from_list([{"prompt": prompt_text(r["text"]), "ref": r["target"], "text": r["text"]}
@@ -139,7 +173,7 @@ def main(argv: list[str] | None = None) -> int:
 
     def evaluate(step: int) -> None:
         t0 = time.time()
-        score = write_run(out, f"val_step{step}", val, predict(val), {**meta_base, "step": step})
+        score = write_run(out, f"val_step{step}", val, predict(val), {**meta_base, "step": step}, schema=schema)
         best = max((h["val_exact_match"] for h in history), default=-1.0)
         if score > best:
             model.save_pretrained(out / "best_adapter")
@@ -157,7 +191,7 @@ def main(argv: list[str] | None = None) -> int:
     trainer = GRPOTrainer(
         model=model,
         processing_class=tok,
-        reward_funcs=make_rewards(intents, types),
+        reward_funcs=rewards,
         train_dataset=dataset,
         callbacks=[StepEval()],
         args=GRPOConfig(
@@ -165,7 +199,7 @@ def main(argv: list[str] | None = None) -> int:
             per_device_train_batch_size=n_batch,
             gradient_accumulation_steps=1,
             num_generations=args.num_generations,
-            max_completion_length=args.max_completion,
+            max_completion_length=max_completion,
             temperature=args.temperature,
             reward_weights=[1.0, 0.0, 0.0],
             beta=0.0,
@@ -183,7 +217,7 @@ def main(argv: list[str] | None = None) -> int:
             log_completions=False,
             fp16=not torch.cuda.is_bf16_supported(),
             bf16=torch.cuda.is_bf16_supported(),
-            chat_template_kwargs={"enable_thinking": False},
+            chat_template_kwargs=tk or None,
         ),
     )
     t0 = time.time()
@@ -195,11 +229,11 @@ def main(argv: list[str] | None = None) -> int:
     for suffix in ("preds.jsonl", "meta.json"):
         shutil.copy(out / f"val_step{best['step']}_{suffix}", out / f"val_{suffix}")
     t_gold = time.time()
-    write_run(out, "golden", golden, predict(golden), {**meta_base, "step": best["step"]})
+    write_run(out, "golden", golden, predict(golden), {**meta_base, "step": best["step"]}, schema=schema)
     shutil.rmtree(out / "trainer", ignore_errors=True)
     logs = trainer.state.log_history
     summary = {
-        **meta_base, "kind": "frames", "targets": args.targets, "n_train": len(prompts_rows),
+        **meta_base, "kind": kind, "targets": args.targets, "n_train": len(prompts_rows),
         "train_seconds": train_seconds, "golden_seconds": time.time() - t_gold,
         "history": [{"epoch": h["step"], "val_accuracy": h["val_exact_match"], **h} for h in history],
         "best_epoch": best["step"], "best_step": best["step"], "selected_by": "val_exact_match (step 0 = SFT)",

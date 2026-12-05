@@ -49,7 +49,9 @@ def test_runner_flags():
 
 
 @pytest.mark.parametrize("configs", ["configs/sft_smoke.json", "configs/sft_phase2.json", "configs/sft_phase2_4b.json",
-                                     "configs/massive_grpo_smoke.json", "configs/massive_phase3_a.json", "configs/massive_phase3_b.json"])
+                                     "configs/massive_grpo_smoke.json", "configs/massive_phase3_a.json",
+                                     "configs/massive_phase3_b.json", "configs/fewnerd_phase7.json",
+                                     "configs/massive_locales_phase7.json"])
 def test_configs_parse_into_trainer_arguments(configs):
     import importlib
 
@@ -178,3 +180,63 @@ def test_end_of_turn_raises_when_the_marker_is_not_rendered():
 
     with pytest.raises(ValueError, match="exactly once"):
         end_of_turn(Drops())
+
+
+def test_thinking_kwargs():
+    from mikan.train.examples import thinking_kwargs
+
+    class Tok:
+        def __init__(self, chat_template):
+            self.chat_template = chat_template
+
+    assert thinking_kwargs(Tok("...{% if enable_thinking %}...")) == {"enable_thinking": False}
+    assert thinking_kwargs(Tok("{% for m in messages %}<|im_start|>{{m['role']}}{% endfor %}")) == {}
+    assert thinking_kwargs(Tok(None)) == {}
+
+
+def test_json_targets_prompts_and_rewards(tmp_path):
+    from mikan.prompts import retrieved_systems, task_setup
+    from mikan.serve.plan import constraint
+    from mikan.train.examples import attach_json_targets, load_task, student_messages
+    from mikan.train.grpo import make_json_rewards
+
+    schema = {
+        "type": "object",
+        "properties": {"entities": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"type": {"type": "string", "enum": ["person"]}, "text": {"type": "string", "minLength": 1}},
+            "required": ["type", "text"], "additionalProperties": False,
+        }}},
+        "required": ["entities"], "additionalProperties": False,
+    }
+    rows = [
+        {"id": "a", "text": "Alice arrived", "json": {"entities": [{"type": "person", "text": "Alice"}]}},
+        {"id": "b", "text": "Rain fell", "json": {"entities": []}},
+    ]
+    gold, dropped = attach_json_targets(rows, "gold", schema=schema)
+    assert dropped == 0 and json.loads(gold[0]["target"]) == rows[0]["json"]
+    teacher = [{"id": "a", "pred": json.dumps(rows[0]["json"])}, {"id": "b", "pred": "not json"}]
+    t, dropped = attach_json_targets(rows, "teacher", teacher, schema)
+    assert dropped == 1 and [r["id"] for r in t] == ["a"]
+
+    d = tmp_path / "jtask"
+    d.mkdir()
+    for name in ("train", "val", "golden", "fewshot"):
+        (d / f"{name}.jsonl").write_text("".join(json.dumps({**r, **({"rank": 0} if name == "fewshot" else {})}) + "\n" for r in rows))
+    (d / "schema.json").write_text(json.dumps(schema))
+    (d / "retrieved.jsonl").write_text(json.dumps({"id": "b", "demo_ids": ["a"]}) + "\n")
+    task = load_task(tmp_path, "jtask", "gold")
+    assert task["kind"] == "json" and task["schema"] == schema and len(task["train"]) == 2
+    assert "JSON" in student_messages("x", "json")[0]["content"]
+    setup = task_setup(d, shots=1)
+    assert setup["kind"] == "json" and setup["json_schema"] == schema and setup["max_tokens"] == 512
+    assert constraint(d) == {"json": schema}
+    sys_b = retrieved_systems(d, rows[1:2], 1)[0]
+    assert "Alice arrived" in sys_b
+
+    json_r, valid_r, grounded_r = make_json_rewards(schema)
+    ref = json.dumps(rows[0]["json"])
+    invented = json.dumps({"entities": [{"type": "person", "text": "Bob"}]})
+    assert json_r([ref, invented, "bad"], ref=[ref] * 3, text=["Alice arrived"] * 3) == [pytest.approx(1.0), pytest.approx(0.1), 0.0]
+    assert valid_r([ref, invented, "bad"]) == [1.0, 1.0, 0.0]
+    assert grounded_r([ref, invented, "bad"], text=["Alice arrived"] * 3) == [1.0, 0.0, 0.0]

@@ -96,3 +96,10 @@ def test_gguf_prompt_and_label_grammar():
                                  "<|im_start|>assistant\n<think>\n\n</think>\n\n")
     assert labels_gbnf(["a_b", 'say "x"', "back\\slash"]) == 'root ::= "a_b" | "say \\"x\\"" | "back\\\\slash"\n'
     plan.check_eval_allowed("x", "q4_k_m", "val", Path("/nonexistent"))
+
+
+def test_max_tokens_per_kind_never_falls_back_to_frames(tmp_path):
+    cfg = {"evaluation": {"max_tokens": {"labels": 24, "frames": 96}}}
+    (tmp_path / "schema.json").write_text("{}")
+    assert plan.max_tokens(cfg, tmp_path) == 256
+    assert plan.max_tokens({"evaluation": {"max_tokens": {"json": 512}}}, tmp_path) == 512

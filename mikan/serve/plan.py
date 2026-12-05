@@ -11,7 +11,7 @@ import math
 from pathlib import Path
 
 from ..intake.runs import load_split, read_jsonl
-from ..train.examples import attach_frame_targets, attach_targets, nested_subset, student_system, task_kind
+from ..train.examples import attach_frame_targets, attach_json_targets, attach_targets, nested_subset, student_system, task_kind
 
 REPO = Path(__file__).resolve().parents[2]
 CONFIG = REPO / "configs" / "phase4.json"
@@ -29,17 +29,24 @@ def _lines(path: Path) -> list[str]:
 
 
 def constraint(data: Path) -> dict:
-    """vLLM ``structured_outputs`` for a task: a label choice, or the frame JSON schema."""
+    """vLLM ``structured_outputs`` for a task: a label choice, or a JSON schema."""
     data = Path(data)
-    if task_kind(data) == "frames":
+    kind = task_kind(data)
+    if kind == "frames":
         from ..frames import json_schema
 
         return {"json": json_schema(_lines(data / "intents.txt"), _lines(data / "slot_types.txt"))}
+    if kind == "json":
+        return {"json": json.loads((data / "schema.json").read_text(encoding="utf-8"))}
     return {"choice": _lines(data / "labels.txt")}
 
 
+MAX_TOKENS = {"labels": 24, "frames": 96, "json": 256}  # same budgets as training and scoring
+
+
 def max_tokens(cfg: dict, data: Path) -> int:
-    return cfg["evaluation"]["max_tokens"][task_kind(data)]
+    """Decoding budget for the task's kind: the plan's value if it sets one, else the training default."""
+    return {**MAX_TOKENS, **cfg["evaluation"]["max_tokens"]}[task_kind(data)]
 
 
 def calibration_pairs(cfg: dict, task: str, root: Path = REPO) -> list[list[str]]:
@@ -48,9 +55,13 @@ def calibration_pairs(cfg: dict, task: str, root: Path = REPO) -> list[list[str]
     data = root / t["data"]
     rows = read_jsonl(data / "train.jsonl")
     teacher = read_jsonl(root / t["teacher_run"] / "train_preds.jsonl")
-    if task_kind(data) == "frames":
+    kind = task_kind(data)
+    if kind == "frames":
         targets, _ = attach_frame_targets(rows, "teacher", teacher, set(_lines(data / "intents.txt")),
                                           set(_lines(data / "slot_types.txt")))
+    elif kind == "json":
+        schema = json.loads((data / "schema.json").read_text(encoding="utf-8"))
+        targets, _ = attach_json_targets(rows, "teacher", teacher, schema)
     else:
         targets = attach_targets(rows, "teacher", teacher)
     return [[r["text"], r["target"]] for r in nested_subset(targets, c["n"], c["seed"])]

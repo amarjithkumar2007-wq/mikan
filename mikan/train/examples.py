@@ -19,7 +19,11 @@ STUDENT_FRAMES_SYSTEM = (
     "Parse the voice-assistant request into a JSON frame with its intent and slots. "
     "Reply with the JSON only."
 )
-SYSTEMS = {"labels": STUDENT_SYSTEM, "frames": STUDENT_FRAMES_SYSTEM}
+STUDENT_JSON_SYSTEM = (
+    "Extract the requested fields into a JSON object matching the task schema. "
+    "Reply with the JSON only."
+)
+SYSTEMS = {"labels": STUDENT_SYSTEM, "frames": STUDENT_FRAMES_SYSTEM, "json": STUDENT_JSON_SYSTEM}
 
 TARGET_SOURCES = ("teacher", "gold")
 
@@ -30,7 +34,18 @@ def read_jsonl(path: Path) -> list[dict]:
 
 
 def task_kind(task_dir: Path) -> str:
-    return "frames" if (Path(task_dir) / "slot_types.txt").exists() else "labels"
+    d = Path(task_dir)
+    if (d / "slot_types.txt").exists():
+        return "frames"
+    if (d / "schema.json").exists():
+        return "json"
+    return "labels"
+
+
+def thinking_kwargs(tok) -> dict:
+    """Pass ``enable_thinking=False`` only when the tokenizer's chat template declares it (e.g. Qwen3)."""
+    tpl = getattr(tok, "chat_template", None) or ""
+    return {"enable_thinking": False} if "enable_thinking" in tpl else {}
 
 
 def student_messages(text: str, kind: str = "labels", system: str | None = None) -> list[dict]:
@@ -127,18 +142,48 @@ def attach_frame_targets(rows: list[dict], source: str, teacher_preds: list[dict
     return out, dropped
 
 
+def attach_json_targets(rows: list[dict], source: str, teacher_preds: list[dict] | None = None,
+                        schema: dict | None = None) -> tuple[list[dict], int]:
+    """JSON-task version of ``attach_targets``: target is the validated JSON string; invalid teacher outputs drop."""
+    from ..jsontask import parse, to_json
+
+    if source not in TARGET_SOURCES:
+        raise ValueError(f"source must be one of {TARGET_SOURCES}")
+    if source == "gold":
+        return [{"id": r["id"], "text": r["text"], "target": to_json(r["json"])} for r in rows], 0
+    if teacher_preds is None:
+        raise ValueError("teacher targets need teacher predictions")
+    by_id = {p["id"]: p["pred"] for p in teacher_preds}
+    missing = [r["id"] for r in rows if r["id"] not in by_id]
+    if missing:
+        raise ValueError(f"{len(missing)} train rows have no teacher prediction, e.g. {missing[:3]}")
+    out, dropped = [], 0
+    for r in rows:
+        obj = parse(by_id[r["id"]], schema)
+        if obj is None:
+            dropped += 1
+            continue
+        out.append({"id": r["id"], "text": r["text"], "target": to_json(obj)})
+    return out, dropped
+
+
 def load_task(data: Path, task: str, targets: str, teacher_dir: str = "teacher") -> dict:
-    """Train / val / golden rows plus targets for ``data/<task>`` (labels or frames)."""
+    """Train / val / golden rows plus targets for ``data/<task>`` (labels, frames, or json)."""
     tdir = Path(data) / task
     kind = task_kind(tdir)
     rows = read_jsonl(tdir / "train.jsonl")
     teacher = read_jsonl(Path(data) / teacher_dir / "train_preds.jsonl") if targets == "teacher" else None
     dropped = 0
+    schema = None
     if kind == "frames":
         intents = set((tdir / "intents.txt").read_text().split())
         types = set((tdir / "slot_types.txt").read_text().split())
         train, dropped = attach_frame_targets(rows, targets, teacher, intents, types)
+    elif kind == "json":
+        schema = json.loads((tdir / "schema.json").read_text(encoding="utf-8"))
+        train, dropped = attach_json_targets(rows, targets, teacher, schema)
     else:
         train = attach_targets(rows, targets, teacher)
     return {"kind": kind, "system": student_system(tdir, kind), "train": train, "dropped_invalid_targets": dropped,
-            "val": read_jsonl(tdir / "val.jsonl"), "golden": read_jsonl(tdir / "golden.jsonl")}
+            "val": read_jsonl(tdir / "val.jsonl"), "golden": read_jsonl(tdir / "golden.jsonl"),
+            **({"schema": schema} if schema is not None else {})}

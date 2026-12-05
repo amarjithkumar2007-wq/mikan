@@ -71,7 +71,7 @@ def download(model: str) -> float:
 
 @app.function(image=quant_image, gpu="L4", cpu=4, memory=32768, volumes=volumes, timeout=60 * 60)
 def quantize(name: str, base: str, adapter: str, revision: str, kind: str, calib: list[list[str]],
-             scheme: str, max_seq_len: int) -> dict:
+             scheme: str, max_seq_len: int, system: str | None = None) -> dict:
     """Merge the LoRA adapter into the bf16 base, save it, then GPTQ-quantize it and save that too."""
     import importlib.metadata as md
 
@@ -82,7 +82,7 @@ def quantize(name: str, base: str, adapter: str, revision: str, kind: str, calib
     from peft import PeftModel
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
-    from mikan.train.examples import end_of_turn, student_messages
+    from mikan.train.examples import end_of_turn, student_messages, thinking_kwargs
 
     t0 = time.time()
     tok = AutoTokenizer.from_pretrained(adapter, revision=revision)  # carries the training chat template
@@ -93,9 +93,10 @@ def quantize(name: str, base: str, adapter: str, revision: str, kind: str, calib
     tok.save_pretrained(merged)
     t_merge = time.time() - t0
 
-    stop = end_of_turn(tok, enable_thinking=False)
-    texts = [tok.apply_chat_template(student_messages(text, kind), tokenize=False, add_generation_prompt=True,
-                                     enable_thinking=False) + target + stop for text, target in calib]
+    tk = thinking_kwargs(tok)
+    stop = end_of_turn(tok, **tk)
+    texts = [tok.apply_chat_template(student_messages(text, kind, system), tokenize=False, add_generation_prompt=True,
+                                     **tk) + target + stop for text, target in calib]
     ds = Dataset.from_dict({"text": texts}).map(
         lambda s: tok(s["text"], add_special_tokens=False, truncation=True, max_length=max_seq_len),
         remove_columns=["text"])
@@ -229,7 +230,7 @@ def main(step: str, only: str = "", split: str = "smoke", variants: str = "w4a16
     from mikan.intake.runs import write_run
     from mikan.serve import plan
     from mikan.train.gen import postprocess
-    from mikan.train.examples import task_kind
+    from mikan.train.examples import student_system, task_kind
 
     cfg = plan.load_config()
     out = plan.OUT
@@ -239,10 +240,11 @@ def main(step: str, only: str = "", split: str = "smoke", variants: str = "w4a16
         for name in _students(cfg, only):
             s = cfg["students"][name]
             data = plan.REPO / cfg["tasks"][s["task"]]["data"]
+            kind = task_kind(data)
             calib = plan.calibration_pairs(cfg, s["task"])
             print(f"{name}: merge + {q['scheme']} GPTQ with {len(calib)} calibration items", flush=True)
-            meta = quantize.remote(name, s["base"], s["adapter"], s["revision"], task_kind(data), calib,
-                                   q["scheme"], q["calibration"]["max_seq_len"])
+            meta = quantize.remote(name, s["base"], s["adapter"], s["revision"], kind, calib,
+                                   q["scheme"], q["calibration"]["max_seq_len"], student_system(data, kind))
             (out / "quantize").mkdir(parents=True, exist_ok=True)
             (out / "quantize" / f"{name}.json").write_text(json.dumps(meta, indent=2) + "\n")
             print(f"  bf16 {meta['bf16_bytes'] / 1e9:.2f} GB -> w4a16 {meta['w4a16_bytes'] / 1e9:.2f} GB, "
@@ -264,11 +266,12 @@ def main(step: str, only: str = "", split: str = "smoke", variants: str = "w4a16
                                                                  req["max_tokens"])))
         for name, v, kind, req, call in calls:
             res = call.get()
-            preds = [postprocess(p, first_line=kind != "frames") for p in res["preds"]]
+            preds = [postprocess(p, first_line=kind == "labels") for p in res["preds"]]
             meta = {"student": name, "variant": v, "engine": "vllm==0.13.0", "gpu": "L4",
                     "student_config": cfg["students"][name], "quantization": cfg["quantization"],
                     **{k: x for k, x in res.items() if k != "preds"}}
-            score = write_run(plan.run_dir(name, v, out), split, req["rows"], preds, meta)
+            score = write_run(plan.run_dir(name, v, out), split, req["rows"], preds, meta,
+                              schema=req["constraint"].get("json") if kind == "json" else None)
             print(f"{name:>26} {v:>10} {split}: n={len(preds)} score vs gold {score:.4f} "
                   f"(generate {res['gen_seconds']:.0f}s)", flush=True)
 
@@ -300,13 +303,14 @@ def main(step: str, only: str = "", split: str = "smoke", variants: str = "w4a16
             res = [p.get() for p in parts]
             raw = [x for r in res for x in r["preds"]]
             secs = [x for r in res for x in r["seconds"]]
-            preds = [postprocess(p, first_line=kind != "frames") for p in raw]
+            preds = [postprocess(p, first_line=kind == "labels") for p in raw]
             meta = {"student": name, "variant": v, "engine": "llama-cpp-python 0.3.38 (CPU)", "cpu": 2,
                     "threads": 2, "gguf": json.loads((out / "gguf" / f"{name}.json").read_text()),
                     "seconds_per_request_p50": plan.percentile(secs, 50),
                     "seconds_per_request_p95": plan.percentile(secs, 95),
                     "seconds_per_request_mean": sum(secs) / len(secs)}
-            score = write_run(plan.run_dir(name, v, out), split, req["rows"], preds, meta)
+            score = write_run(plan.run_dir(name, v, out), split, req["rows"], preds, meta,
+                              schema=req["constraint"].get("json") if kind == "json" else None)
             print(f"{name:>26} {v} {split}: n={len(preds)} score vs gold {score:.4f}, "
                   f"p50 {meta['seconds_per_request_p50']:.2f}s per request on 2 vCPU", flush=True)
 
@@ -342,15 +346,16 @@ def main(step: str, only: str = "", split: str = "smoke", variants: str = "w4a16
             d.mkdir(parents=True, exist_ok=True)
             summary = {"system": tag, "gpu": gpu, "device": res["device"], "model": res["model"],
                        "startup_seconds": res["startup_seconds"], "rates_usd_per_hour": rates, "passes": []}
-            kind = "frames" if "json" in req["constraint"] else "labels"
+            structured = "json" in req["constraint"]
             for p in res["passes"]:
                 if p["name"] == "warmup":
                     continue
                 s = plan.summarize(p["records"], p["wall"], rates)
                 recs = sorted(p["records"], key=lambda r: r["i"])  # i is the index within the pass
-                preds = [postprocess(r["pred"], first_line=kind != "frames") for r in recs]
+                preds = [postprocess(r["pred"], first_line=not structured) for r in recs]
                 score = write_run(d, p["name"], req["rows"][p["start"]:p["start"] + p["n"]], preds,
-                                  {"system": tag, "concurrency": p["concurrency"], "start": p["start"]})
+                                  {"system": tag, "concurrency": p["concurrency"], "start": p["start"]},
+                                  schema=req["constraint"].get("json") if structured else None)
                 summary["passes"].append({"name": p["name"], "concurrency": p["concurrency"], **s,
                                           "score_vs_gold": score})
                 print(f"{tag:>32} {p['name']:>10} c={p['concurrency']:>3} n={s['n']:>4}: "

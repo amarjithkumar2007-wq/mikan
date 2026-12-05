@@ -14,8 +14,9 @@ test is fixed before training, so the answer cannot be tuned after the fact.
 - **Systems compared** on the same items: the teacher and the student, as each would be run in practice. For a task
   built from logs, the teacher is the logged API: its recorded replies are both the training targets and the
   reference system, so no teacher model is run.
-- **Primary metric,** set in the task config: accuracy or macro-F1 for labels; exact frame match for structured
-  output (intent and every (slot type, value) pair equal to gold).
+- **Primary metric,** set in the task config: accuracy or macro-F1 for labels; exact frame match for frames
+  (intent and every (slot type, value) pair equal to gold); exact JSON match for `json` tasks (canonical JSON with
+  arrays compared as multisets, non-enum strings case- and whitespace-insensitive, enum strings exact).
 
 ## Pass criterion: non-inferiority
 
@@ -40,8 +41,8 @@ worse.
   items and an expected 20–30% disagreement for exact frame match, δ = 3 points was chosen instead.
   `mikan-eval power` computes this, and every report prints the observed rate and flags an underpowered test.
   A golden set built from logs is sized before any student exists, so it rests on an assumed disagreement
-  (by default 15% for labels and 25% for frames, where exact match is stricter). An underpowered test can only
-  fail a student that is truly equal; it never passes a worse one.
+  (by default 15% for labels and 25% for frames or `json`, where exact match is stricter). An underpowered test can
+  only fail a student that is truly equal; it never passes a worse one.
 - **Frozen before labelling.** For a task built from logs, the config, label lists and student prompt are hashed
   once `delta` is set, before any golden item is reviewed; every later stage checks the hashes and refuses a change.
 - **One look at golden.** Checkpoints and prompts are chosen on val, so the golden test is run once per model and
@@ -51,9 +52,9 @@ worse.
 
 1. Task, margin, golden-set size, label source, and the SHA-256 of the task config
 2. The decision and, for each system, the primary metric with the difference and its 95% CI
-3. Secondary metrics (macro-F1, or intent accuracy, slot precision / recall / F1, validity and groundedness for
-   frames) and their CIs
+3. Secondary metrics (macro-F1; intent accuracy, slot precision / recall / F1, validity and groundedness for
+   frames; field precision / recall / F1, validity and groundedness for `json`) and their CIs
 4. McNemar's test and the test-set power at the observed disagreement
-5. Per-label (or per-intent) slices, where the student is worst first
+5. Per-label (or per-intent) slices, where the student is worst first (omitted for `json` tasks)
 6. Examples where only the teacher is right, and the reverse
 7. Limitations: label source, CI method, power, invalid outputs

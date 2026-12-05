@@ -67,12 +67,16 @@ def predict(
     if len(systems) != len(texts):
         raise ValueError("one system prompt per text")
     convs = [[{"role": "system", "content": s}, {"role": "user", "content": t}] for s, t in zip(systems, texts)]
+    from ..train.examples import thinking_kwargs
+
+    tk = thinking_kwargs(llm.get_tokenizer())
+    chat_kw = {"chat_template_kwargs": tk} if tk else {}
     t_gen = time.time()
     outs = llm.chat(
         convs,
         params,
         use_tqdm=True,
-        chat_template_kwargs={"enable_thinking": False},  # Qwen3 hybrid models: no <think> block
+        **chat_kw,
     )
     gen_seconds = time.time() - t_gen
 
@@ -106,7 +110,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--max-model-len", type=int, default=0, help="0 = fit the prompt")
     p.add_argument("--gpu-mem", type=float, default=0.90)
     p.add_argument("--retrieved", type=int, default=0,
-                   help="frames tasks: k nearest labelled examples per item from retrieved.jsonl (replaces --shots)")
+                   help="frames/json tasks: k nearest labelled examples per item from retrieved.jsonl (replaces --shots)")
+    p.add_argument("--max-tokens", type=int, default=0, help="0 = use task default")
     p.add_argument("--attention-backend", default=None, help="e.g. TRITON_ATTN on T4 (no JIT build)")
     args = p.parse_args(argv)
 
@@ -116,8 +121,8 @@ def main(argv: list[str] | None = None) -> int:
     rows = {n: load_split(data, n) for n in names}
     texts = [r["text"] for n in names for r in rows[n]]
     if args.retrieved:
-        if setup["kind"] != "frames":
-            raise SystemExit("--retrieved is implemented for frames tasks")
+        if setup["kind"] not in ("frames", "json"):
+            raise SystemExit("--retrieved is implemented for frames and json tasks")
         system = retrieved_systems(data, [r for n in names for r in rows[n]], args.retrieved)
     else:
         system = setup["system"]
@@ -127,8 +132,9 @@ def main(argv: list[str] | None = None) -> int:
         max_len = 4096
         while max_len < len(longest) // 3 + 1024:
             max_len *= 2
+    max_tokens = args.max_tokens or setup["max_tokens"]
     result = predict(args.model, system, texts, setup["choices"], json_schema=setup["json_schema"],
-                     max_tokens=setup["max_tokens"], max_model_len=max_len, dtype=args.dtype,
+                     max_tokens=max_tokens, max_model_len=max_len, dtype=args.dtype,
                      tensor_parallel_size=args.tp, quantization=args.quantization,
                      gpu_memory_utilization=args.gpu_mem, attention_backend=args.attention_backend)
     meta = {
@@ -141,7 +147,8 @@ def main(argv: list[str] | None = None) -> int:
     start = 0
     for n in names:
         k = len(rows[n])
-        score = write_run(Path(args.out), n, rows[n], result["preds"][start : start + k], meta)
+        score = write_run(Path(args.out), n, rows[n], result["preds"][start : start + k], meta,
+                          schema=setup.get("schema"))
         start += k
         print(json.dumps({"split": n, "n": k, "score_vs_gold": score}))
     print(json.dumps({k: meta[k] for k in ("load_seconds", "gen_seconds", "prompt_tokens", "output_tokens")}))

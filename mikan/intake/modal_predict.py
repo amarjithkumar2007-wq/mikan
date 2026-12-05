@@ -101,7 +101,7 @@ def main(
 
     data = Path(data_dir)
     setup = task_setup(data, shots, constrained)
-    system, frames_task = setup["system"], setup["kind"] == "frames"
+    system, structured = setup["system"], setup["kind"] != "labels"
 
     split_names = [s.strip() for s in splits.split(",") if s.strip()]
     rows = {s: load_split(data, s) for s in split_names}
@@ -115,7 +115,7 @@ def main(
                        json_schema=setup["json_schema"], max_tokens=setup["max_tokens"])
     wall = time.time() - t0
 
-    task_tag = f"{data.name}-" if frames_task else ""  # Banking77 run names stay as they were
+    task_tag = f"{data.name}-" if structured else ""  # Banking77 run names stay as they were
     tag = f"{task_tag}{role}-{model.split('/')[-1].lower()}-{shots}shot{'' if constrained else '-free'}"
     out = Path(out_dir or f"runs/{tag}")
     meta = {
@@ -131,9 +131,9 @@ def main(
     start = 0
     for s in split_names:
         n = len(rows[s])
-        acc = write_run(out, s, rows[s], result["preds"][start : start + n], meta)
+        acc = write_run(out, s, rows[s], result["preds"][start : start + n], meta, schema=setup.get("schema"))
         start += n
-        print(f"  {s:>7}: n={n:5d}  {'exact match' if frames_task else 'accuracy'} vs gold = {acc:.4f}")
+        print(f"  {s:>7}: n={n:5d}  {'exact match' if structured else 'accuracy'} vs gold = {acc:.4f}")
     print(
         f"load {result['load_seconds']:.0f}s, generate {result['gen_seconds']:.0f}s, "
         f"remote wall {wall:.0f}s; prompt tokens {result['prompt_tokens']}, output tokens {result['output_tokens']}"

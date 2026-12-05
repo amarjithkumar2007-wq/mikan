@@ -21,7 +21,7 @@ from pathlib import Path
 
 from ..intake.runs import write_run
 from .examples import end_of_turn as template_end_of_turn
-from .examples import load_task, nested_subset, student_messages
+from .examples import load_task, nested_subset, student_messages, thinking_kwargs
 from .gen import greedy
 
 
@@ -39,6 +39,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--batch", type=int, default=32)
     p.add_argument("--eval-batch", type=int, default=128)
     p.add_argument("--max-seq", type=int, default=256)
+    p.add_argument("--max-new", type=int, default=0, help="0 = 24 labels / 96 frames / 256 json")
     p.add_argument("--load-in-4bit", action="store_true")
     p.add_argument("--eval-limit", type=int, default=0, help="evaluate only the first N val/golden items (smoke runs)")
     p.add_argument("--seed", type=int, default=0)
@@ -61,15 +62,18 @@ def main(argv: list[str] | None = None) -> int:
 
     task = load_task(data, args.task, args.targets, args.teacher_dir)
     kind = task["kind"]
+    schema = task.get("schema")
     train = nested_subset(task["train"], args.n_train, args.seed)
     val, golden = task["val"], task["golden"]
-    max_new = 96 if kind == "frames" else 24
+    max_new = args.max_new or {"labels": 24, "frames": 96, "json": 256}[kind]
     if args.eval_limit:
         val, golden = val[: args.eval_limit], golden[: args.eval_limit]
 
     model, tok = FastLanguageModel.from_pretrained(
         model_name=args.model, max_seq_length=args.max_seq, load_in_4bit=args.load_in_4bit, dtype=None,
     )
+    if tok.pad_token_id is None:
+        tok.pad_token = tok.eos_token
     model = FastLanguageModel.get_peft_model(
         model,
         r=args.rank,
@@ -80,12 +84,13 @@ def main(argv: list[str] | None = None) -> int:
         use_gradient_checkpointing="unsloth",
         random_state=args.seed,
     )
-    end_of_turn = template_end_of_turn(tok, enable_thinking=False)
+    tk = thinking_kwargs(tok)
+    end_of_turn = template_end_of_turn(tok, **tk)
 
     def prompt_text(text: str) -> str:
-        # Same template vLLM applies at inference (Qwen3 with thinking disabled).
+        # Same template vLLM applies at inference (thinking disabled when supported).
         return tok.apply_chat_template(
-            student_messages(text, kind, task["system"]), tokenize=False, add_generation_prompt=True, enable_thinking=False
+            student_messages(text, kind, task["system"]), tokenize=False, add_generation_prompt=True, **tk
         )
 
     dataset = Dataset.from_list(
@@ -94,7 +99,7 @@ def main(argv: list[str] | None = None) -> int:
 
     def predict(rows: list[dict]) -> list[str]:
         return greedy(model, tok, [prompt_text(r["text"]) for r in rows], args.eval_batch, max_new,
-                      first_line=kind != "frames")
+                      first_line=(kind == "labels"))
 
     history: list[dict] = []
     meta_base = {
@@ -108,7 +113,8 @@ def main(argv: list[str] | None = None) -> int:
         def on_epoch_end(self, targs, state, control, **kw):
             epoch = round(state.epoch)
             t0 = time.time()
-            val_acc = write_run(out, f"val_epoch{epoch}", val, predict(val), {**meta_base, "epoch": epoch})
+            val_acc = write_run(out, f"val_epoch{epoch}", val, predict(val), {**meta_base, "epoch": epoch},
+                                schema=schema)
             best = max((h["val_accuracy"] for h in history), default=-1.0)
             if val_acc > best:
                 model.save_pretrained(out / "best_adapter")
@@ -161,7 +167,7 @@ def main(argv: list[str] | None = None) -> int:
     for suffix in ("preds.jsonl", "meta.json"):
         shutil.copy(out / f"val_epoch{best['epoch']}_{suffix}", out / f"val_{suffix}")
     t_gold = time.time()
-    write_run(out, "golden", golden, predict(golden), {**meta_base, "epoch": best["epoch"]})
+    write_run(out, "golden", golden, predict(golden), {**meta_base, "epoch": best["epoch"]}, schema=schema)
     golden_seconds = time.time() - t_gold
     shutil.rmtree(out / "trainer", ignore_errors=True)
     summary = {

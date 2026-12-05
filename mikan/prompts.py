@@ -51,7 +51,26 @@ def select_shots(pool: list[dict], shots: int) -> list[dict] | None:
     if shots <= 0:
         return None
     chosen = [r for r in pool if r.get("rank", 0) < shots]
-    return sorted(chosen, key=lambda r: (r.get("rank", 0), r["label"]))
+    return sorted(chosen, key=lambda r: (r.get("rank", 0), r.get("label", r.get("id", ""))))
+
+
+JSON_INSTRUCTION = (
+    "Extract structured information from the input into one JSON object matching the schema below.\n"
+    "Copy extracted string values verbatim from the input. Output the JSON only."
+)
+
+
+def json_system_prompt(schema: dict, fewshot: list[dict] | None = None, instruction: str | None = None) -> str:
+    """Instruction, JSON Schema, and optional ``{"text", "json"}`` examples."""
+    import json
+
+    parts = [instruction or JSON_INSTRUCTION, "", "Schema: " + json.dumps(schema, ensure_ascii=False, separators=(",", ":"))]
+    if fewshot:
+        parts += ["", "Examples:"]
+        for ex in fewshot:
+            text = " ".join(ex["text"].split())
+            parts += [f"Input: {text}", "Output: " + json.dumps(ex["json"], ensure_ascii=False), ""]
+    return "\n".join(parts).rstrip() + "\n"
 
 
 def prompt_sha256(system: str) -> str:
@@ -59,7 +78,7 @@ def prompt_sha256(system: str) -> str:
 
 
 def task_setup(data_dir, shots: int, constrained: bool = True) -> dict:
-    """Prompt and decoding constraint for a prepared data dir (labels or frames task)."""
+    """Prompt and decoding constraint for a prepared data dir (labels, frames, or json task)."""
     import json
     from pathlib import Path
 
@@ -68,7 +87,8 @@ def task_setup(data_dir, shots: int, constrained: bool = True) -> dict:
     def lines(name: str) -> list[str]:
         return [ln.strip() for ln in (data / name).read_text(encoding="utf-8").splitlines() if ln.strip()]
 
-    pool = [json.loads(ln) for ln in (data / "fewshot.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()]
+    fs_path = data / "fewshot.jsonl"
+    pool = [json.loads(ln) for ln in fs_path.read_text(encoding="utf-8").splitlines() if ln.strip()] if fs_path.exists() else []
     shots_pool = select_shots(pool, shots)
     if (data / "slot_types.txt").exists():
         from .frames import json_schema
@@ -76,13 +96,19 @@ def task_setup(data_dir, shots: int, constrained: bool = True) -> dict:
         intents, types = lines("intents.txt"), lines("slot_types.txt")
         return {"kind": "frames", "system": frames_system_prompt(intents, types, shots_pool), "choices": None,
                 "json_schema": json_schema(intents, types) if constrained else None, "max_tokens": 160}
+    if (data / "schema.json").exists():
+        schema = json.loads((data / "schema.json").read_text(encoding="utf-8"))
+        instr_path = data / "teacher_instruction.txt"
+        instr = instr_path.read_text(encoding="utf-8").strip() if instr_path.exists() else None
+        return {"kind": "json", "system": json_system_prompt(schema, shots_pool, instr), "choices": None,
+                "json_schema": schema if constrained else None, "max_tokens": 512, "schema": schema}
     labels = lines("labels.txt")
     return {"kind": "labels", "system": system_prompt(labels, shots_pool),
             "choices": labels if constrained else None, "json_schema": None, "max_tokens": 24}
 
 
 def retrieved_systems(data_dir, rows: list[dict], k: int) -> list[str]:
-    """Per-item frames prompts: the shared instruction and lists, then the item's ``k`` nearest
+    """Per-item prompts (frames or json): shared instruction/schema, then ``k`` nearest
     labelled examples (most similar last, next to the query). Needs ``retrieved.jsonl``."""
     import json
     from pathlib import Path
@@ -92,14 +118,24 @@ def retrieved_systems(data_dir, rows: list[dict], k: int) -> list[str]:
     def read(name: str) -> list[dict]:
         return [json.loads(x) for x in (data / name).read_text(encoding="utf-8").splitlines() if x.strip()]
 
-    intents = (data / "intents.txt").read_text(encoding="utf-8").split()
-    types = (data / "slot_types.txt").read_text(encoding="utf-8").split()
     pool = {r["id"]: r for r in read("train.jsonl") + read("fewshot.jsonl")}
     demos = {r["id"]: r["demo_ids"] for r in read("retrieved.jsonl")}
+    is_json = not (data / "slot_types.txt").exists() and (data / "schema.json").exists()
+    if is_json:
+        schema = json.loads((data / "schema.json").read_text(encoding="utf-8"))
+        instr_path = data / "teacher_instruction.txt"
+        instr = instr_path.read_text(encoding="utf-8").strip() if instr_path.exists() else None
+    else:
+        intents = (data / "intents.txt").read_text(encoding="utf-8").split()
+        types = (data / "slot_types.txt").read_text(encoding="utf-8").split()
     out = []
     for r in rows:
         ids = demos[r["id"]][:k]
         if r["id"] in ids:
             raise ValueError(f"{r['id']} retrieves itself")
-        out.append(frames_system_prompt(intents, types, [pool[i] for i in reversed(ids)]))
+        examples = [pool[i] for i in reversed(ids)]
+        if is_json:
+            out.append(json_system_prompt(schema, examples, instr))
+        else:
+            out.append(frames_system_prompt(intents, types, examples))
     return out

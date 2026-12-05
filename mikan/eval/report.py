@@ -84,7 +84,7 @@ def evaluate(al: Aligned, task: TaskConfig, a: str = "teacher", b: str = "studen
             "target_power": task.power,
         }
 
-    slices = _slices(al, a, b)
+    slices = [] if al.json_summary else _slices(al, a, b)
     limitations = [
         f"Golden labels: {task.label_source}.",
         "CI method: percentile paired bootstrap over items.",
@@ -100,11 +100,16 @@ def evaluate(al: Aligned, task: TaskConfig, a: str = "teacher", b: str = "studen
         summary = {name: {"accuracy": al.frame_summary[name]["exact_match"], **al.frame_summary[name]} for name in (a, b)}
         limitations.append("Primary metric is exact frame match: intent and the multiset of (slot type, value) "
                            "pairs must equal gold; values compare case- and whitespace-insensitively.")
+    elif al.json_summary:
+        summary = {name: {"accuracy": al.json_summary[name]["exact_match"], **al.json_summary[name]} for name in (a, b)}
+        limitations.append("Primary metric is exact JSON match: canonical JSON with arrays compared as multisets; "
+                           "free strings compare case- and whitespace-insensitively, enum strings exact.")
     for name in (a, b):
         v = summary[name]["validity_rate"]
         if v < 1:
             limitations.append(f"{name} produced {1 - v:.2%} invalid outputs (counted as wrong).")
 
+    kind = "json" if al.json_summary else ("frames" if al.frame_summary else "labels")
     return {
         "task": task.name,
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -120,7 +125,7 @@ def evaluate(al: Aligned, task: TaskConfig, a: str = "teacher", b: str = "studen
         "n_items": n,
         "n_classes": al.n_classes,
         "systems": {"a": a, "b": b},
-        "kind": "frames" if al.frame_summary else "labels",
+        "kind": kind,
         "summary": summary,
         "primary": primary.__dict__,
         "secondary": [s.__dict__ for s in secondary],
@@ -156,7 +161,8 @@ def render_markdown(r: dict, n_slices: int = 10) -> str:
         f"{a} − {b} = {_pct(p['estimate'])} points, {conf}% CI [{_pct(p['low'])}, {_pct(p['high'])}]. "
         f"Pass requires the upper bound ({_pct(ni['upper'])}) to be below δ.",
         "",
-        f"Positive differences mean {b} is worse than {a}. Test items: {r['n_items']}, classes: {r['n_classes']}.",
+        f"Positive differences mean {b} is worse than {a}. Test items: {r['n_items']}"
+        + (f", classes: {r['n_classes']}." if r.get("kind") != "json" else "."),
         "",
         "## Systems",
         "",
@@ -166,10 +172,16 @@ def render_markdown(r: dict, n_slices: int = 10) -> str:
     if r.get("kind") == "frames":
         lines[-2:] = ["| System | Exact match (%) | Intent acc (%) | Slot F1 (%) | Valid (%) | Grounded (%) |",
                       "|---|---|---|---|---|---|"]
+    elif r.get("kind") == "json":
+        lines[-2:] = ["| System | Exact match (%) | Field F1 (%) | Valid (%) | Grounded (%) |",
+                      "|---|---|---|---|---|"]
     for name in (a, b):
         s = r["summary"][name]
         if r.get("kind") == "frames":
             lines.append(f"| {name} | {_pct(s['exact_match'])} | {_pct(s['intent_accuracy'])} | {_pct(s['slot_f1'])} | "
+                         f"{_pct(s['validity_rate'])} | {_pct(s['grounded_rate'])} |")
+        elif r.get("kind") == "json":
+            lines.append(f"| {name} | {_pct(s['exact_match'])} | {_pct(s['field_f1'])} | "
                          f"{_pct(s['validity_rate'])} | {_pct(s['grounded_rate'])} |")
         else:
             lines.append(f"| {name} | {_pct(s['accuracy'])} | {_pct(s['macro_f1'])} | {_pct(s['validity_rate'])} |")
@@ -197,16 +209,17 @@ def render_markdown(r: dict, n_slices: int = 10) -> str:
             f"Smallest margin resolvable with {pw['target_power']:.0%} power: {_pct(pw['min_detectable_margin'])} points.",
         ]
 
-    worse = [s for s in r["slices"] if s["diff"] > 0]
-    lines += [
-        "",
-        f"## Per-label slices ({len(worse)} of {len(r['slices'])} labels where {b} is worse)",
-        "",
-        f"| Label | n | {a} (%) | {b} (%) | Diff (points) |",
-        "|---|---|---|---|---|",
-    ]
-    for s in r["slices"][:n_slices]:
-        lines.append(f"| {s['label']} | {s['n']} | {_pct(s[f'{a}_accuracy'])} | {_pct(s[f'{b}_accuracy'])} | {_pct(s['diff'])} |")
+    if r["slices"]:
+        worse = [s for s in r["slices"] if s["diff"] > 0]
+        lines += [
+            "",
+            f"## Per-label slices ({len(worse)} of {len(r['slices'])} labels where {b} is worse)",
+            "",
+            f"| Label | n | {a} (%) | {b} (%) | Diff (points) |",
+            "|---|---|---|---|---|",
+        ]
+        for s in r["slices"][:n_slices]:
+            lines.append(f"| {s['label']} | {s['n']} | {_pct(s[f'{a}_accuracy'])} | {_pct(s[f'{b}_accuracy'])} | {_pct(s['diff'])} |")
 
     for title, items in r["examples"].items():
         lines += ["", f"## Examples: {title.replace('_', ' ')}", ""]

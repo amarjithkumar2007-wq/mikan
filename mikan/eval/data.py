@@ -22,6 +22,7 @@ from pathlib import Path
 import numpy as np
 
 from .. import frames as fr
+from .. import jsontask as jt
 from .metrics import INVALID
 
 WRONG = -2  # a valid frame that does not match gold
@@ -63,8 +64,9 @@ class Aligned:
     preds: dict[str, np.ndarray]
     raw_preds: dict[str, list[str]]
     texts: list[str | None] = field(default_factory=list)
-    gold_display: list[str] | None = None  # how to show gold in examples (frames: canonical frame)
+    gold_display: list[str] | None = None  # how to show gold in examples (frames/json: canonical JSON)
     frame_summary: dict[str, dict] | None = None  # frames only: per-system frame metrics
+    json_summary: dict[str, dict] | None = None  # json only: per-system JSON metrics
 
     @property
     def n_classes(self) -> int:
@@ -156,9 +158,42 @@ def align_frames(gold_records: list[dict], pred_records: dict[str, list[dict]],
                    gold_display=[fr.to_json(f) for f in gold_frames], frame_summary=summaries)
 
 
+def align_json(gold_records: list[dict], pred_records: dict[str, list[dict]], schema: dict) -> Aligned:
+    jt.validate_schema(schema)
+    gold_by_id = _index_by_id(gold_records, "json", "gold")
+    ids = list(gold_by_id)
+    gold_objs = []
+    for rid in ids:
+        obj = jt.parse(jt.to_json(gold_by_id[rid]["json"]), schema)
+        if obj is None:
+            raise ValueError(f"gold: id {rid!r} has a JSON value outside the schema")
+        gold_objs.append(obj)
+    gold = np.zeros(len(ids), dtype=np.int64)
+    texts = [gold_by_id[rid].get("text") for rid in ids]
+
+    preds, raw_preds, summaries = {}, {}, {}
+    for name, records in pred_records.items():
+        by_id = _index_by_id(records, "pred", name)
+        _check_ids(name, by_id, set(ids))
+        raw = [normalize_pred(by_id[rid]["pred"]) for rid in ids]
+        parsed = [jt.parse(x, schema) for x in raw]
+        code = [INVALID if p is None else (0 if jt.exact_match(p, gold_objs[i], schema) else WRONG)
+                for i, p in enumerate(parsed)]
+        preds[name] = np.array(code, dtype=np.int64)
+        raw_preds[name] = raw
+        summaries[name] = jt.summary(gold_objs, parsed, [t or "" for t in texts], schema)
+    return Aligned(labels=["exact_match"], ids=ids, gold=gold, preds=preds, raw_preds=raw_preds, texts=texts,
+                   gold_display=[jt.to_json(g) for g in gold_objs], json_summary=summaries)
+
+
 def align_for_task(task, gold_records: list[dict], pred_records: dict[str, list[dict]],
                    labels_path: str | Path | None = None) -> Aligned:
-    """Align with the method the task config asks for (``kind: labels`` or ``kind: frames``)."""
+    """Align with the method the task config asks for (``labels``, ``frames``, or ``json``)."""
+    if task.kind == "json":
+        if task.schema_file is None:
+            raise ValueError("no schema file (set schema_file in the task config)")
+        schema = json.loads(Path(task.schema_file).read_text(encoding="utf-8"))
+        return align_json(gold_records, pred_records, schema)
     labels_path = labels_path or task.labels_file
     if labels_path is None:
         raise ValueError("no labels file (set labels_file in the task config or pass --labels)")
