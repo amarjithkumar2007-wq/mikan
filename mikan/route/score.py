@@ -21,7 +21,7 @@ import json
 import time
 from pathlib import Path
 
-from ..train.examples import load_task, seeded_order, student_messages
+from ..train.examples import load_task, seeded_order, student_messages, thinking_kwargs
 from ..train.gen import postprocess
 
 
@@ -53,6 +53,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--calib-outside", type=int, default=0, help="also score train items outside the first N")
     p.add_argument("--batch", type=int, default=32)
     p.add_argument("--max-seq", type=int, default=256)
+    p.add_argument("--max-new", type=int, default=0, help="0 = 24 labels / 96 frames / 256 json")
     p.add_argument("--limit", type=int, default=0, help="score only the first N items per split (smoke runs)")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--out", required=True)
@@ -71,8 +72,8 @@ def main(argv: list[str] | None = None) -> int:
     from safetensors.torch import load_file
 
     task = load_task(data, args.task, "gold")
-    kind, frames = task["kind"], task["kind"] == "frames"
-    max_new = 96 if frames else 24
+    kind = task["kind"]
+    max_new = args.max_new or {"labels": 24, "frames": 96, "json": 256}[kind]
     splits = {s: task[s] for s in args.split.split(",") if s}
     if args.calib_outside:
         splits["calib"] = calibration_rows(task["train"], args.calib_outside, args.seed)
@@ -82,6 +83,8 @@ def main(argv: list[str] | None = None) -> int:
     cfg = json.loads((Path(args.adapter) / "adapter_config.json").read_text())
     model, tok = FastLanguageModel.from_pretrained(model_name=args.model, max_seq_length=args.max_seq,
                                                    load_in_4bit=False, dtype=None)
+    if tok.pad_token_id is None:
+        tok.pad_token = tok.eos_token
     model = FastLanguageModel.get_peft_model(
         model, r=cfg["r"], lora_alpha=cfg["lora_alpha"], lora_dropout=0.0, bias="none",
         target_modules=sorted(cfg["target_modules"]), use_gradient_checkpointing=False, random_state=args.seed)
@@ -92,14 +95,15 @@ def main(argv: list[str] | None = None) -> int:
 
     from ..train.examples import end_of_turn
 
-    stop_ids = {tok.convert_tokens_to_ids(end_of_turn(tok, enable_thinking=False))}
+    tk = thinking_kwargs(tok)
+    stop_ids = {tok.convert_tokens_to_ids(end_of_turn(tok, **tk))}
     for t in (tok.eos_token_id, tok.pad_token_id):
         if t is not None:
             stop_ids.add(t)
 
     def prompt(text: str) -> str:
         return tok.apply_chat_template(student_messages(text, kind, task["system"]), tokenize=False,
-                                       add_generation_prompt=True, enable_thinking=False)
+                                       add_generation_prompt=True, **tk)
 
     meta = {"model": args.model, "adapter": str(args.adapter), "task": args.task, "kind": kind,
             "calib_outside": args.calib_outside, "seed": args.seed, "max_new_tokens": max_new,
@@ -129,7 +133,7 @@ def main(argv: list[str] | None = None) -> int:
                 chosen = steps.gather(-1, new[:, : steps.shape[1]].unsqueeze(-1)).squeeze(-1)
                 texts = tok.batch_decode(new, skip_special_tokens=True)
                 for r, ids, lps, text in zip(batch, new.tolist(), chosen.tolist(), texts):
-                    results.append({"id": r["id"], "pred": postprocess(text, first_line=not frames),
+                    results.append({"id": r["id"], "pred": postprocess(text, first_line=(kind == "labels")),
                                     "token_logprobs": cut(ids, lps, stop_ids)})
                 del enc, gen, steps, chosen
         gc.collect(); torch.cuda.empty_cache()

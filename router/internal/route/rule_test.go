@@ -110,6 +110,9 @@ func TestPrepareAndValidate(t *testing.T) {
 		t.Fatal("one label should be refused")
 	}
 	if (&Task{Kind: "json"}).Prepare() == nil {
+		t.Fatal("json task without schema should be refused")
+	}
+	if (&Task{Kind: "other"}).Prepare() == nil {
 		t.Fatal("unknown kind should be refused")
 	}
 	if (Rule{Aggregate: "max"}).Validate() == nil || (Rule{Aggregate: "min", Threshold: math.Inf(-1)}).Validate() == nil {

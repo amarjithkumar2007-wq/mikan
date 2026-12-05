@@ -1,0 +1,66 @@
+{
+  "name": "json-float-not-int",
+  "task": {
+    "kind": "json",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer"
+        },
+        "score": {
+          "type": "number"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "count",
+        "score",
+        "ok"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "route": {
+    "aggregate": "min",
+    "threshold": -0.05
+  },
+  "input_prefix": "",
+  "input_suffix": "",
+  "request": {
+    "model": "api-model",
+    "messages": [
+      {
+        "role": "system",
+        "content": "You classify customer messages into exactly one intent.\n\nIntents:\n- card_lost\n- refund\n- top_up"
+      },
+      {
+        "role": "user",
+        "content": "where is my refund"
+      }
+    ]
+  },
+  "student": {
+    "content": "{\"count\": 1.0, \"score\": 1.5, \"ok\": false}",
+    "logprobs": [
+      -0.001,
+      -0.002
+    ]
+  },
+  "expect": {
+    "bypass": null,
+    "student_input": "where is my refund",
+    "answer": "{\"count\": 1.0, \"score\": 1.5, \"ok\": false}",
+    "valid": false,
+    "score": -0.002,
+    "route": "upstream"
+  }
+}

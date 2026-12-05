@@ -1,0 +1,73 @@
+{
+  "name": "json-unknown-enum",
+  "task": {
+    "kind": "json",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "entities": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "person",
+                  "location"
+                ]
+              },
+              "text": {
+                "type": "string",
+                "minLength": 2
+              }
+            },
+            "required": [
+              "type",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "entities"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "route": {
+    "aggregate": "min",
+    "threshold": -0.05
+  },
+  "input_prefix": "",
+  "input_suffix": "",
+  "request": {
+    "model": "api-model",
+    "messages": [
+      {
+        "role": "system",
+        "content": "You classify customer messages into exactly one intent.\n\nIntents:\n- card_lost\n- refund\n- top_up"
+      },
+      {
+        "role": "user",
+        "content": "Alice"
+      }
+    ]
+  },
+  "student": {
+    "content": "{\"entities\": [{\"type\": \"org\", \"text\": \"Alice\"}]}",
+    "logprobs": [
+      -0.001,
+      -0.002
+    ]
+  },
+  "expect": {
+    "bypass": null,
+    "student_input": "Alice",
+    "answer": "{\"entities\": [{\"type\": \"org\", \"text\": \"Alice\"}]}",
+    "valid": false,
+    "score": -0.002,
+    "route": "upstream"
+  }
+}

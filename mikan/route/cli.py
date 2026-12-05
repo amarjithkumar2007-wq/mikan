@@ -17,6 +17,8 @@ def task_schema(task: TaskConfig) -> dict:
     if task.kind == "frames":
         return {"kind": "frames", "intents": load_labels(task.labels_file),
                 "slot_types": load_labels(task.slot_types_file)}
+    if task.kind == "json":
+        return {"kind": "json", "schema": json.loads(Path(task.schema_file).read_text(encoding="utf-8"))}
     return {"kind": "labels", "labels": load_labels(task.labels_file)}
 
 
@@ -127,7 +129,7 @@ def cmd_config(args: argparse.Namespace) -> int:
     if Path(args.out).exists() and not args.force:
         print(f"error: {args.out} exists (pass --force to replace it)")
         return 2
-    data = Path(args.data) if args.data else Path(task.labels_file).parent
+    data = Path(args.data) if args.data else Path(task.schema_file if task.kind == "json" else task.labels_file).parent
     kind = task_kind(data)
     prefix = suffix = ""
     if args.ingest:

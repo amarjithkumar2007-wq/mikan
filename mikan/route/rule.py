@@ -41,12 +41,16 @@ def aggregate(logprobs: list[float], how: str) -> float:
 
 
 def valid(content: str, task: dict) -> bool:
-    """Whether the student's answer is a valid output for the task (``{"kind", "labels"}`` or
-    ``{"kind": "frames", "intents", "slot_types"}``), by the same rules as evaluation."""
+    """Whether the student's answer is a valid output for the task (``labels``, ``frames``, or ``json``),
+    by the same rules as evaluation."""
     if task["kind"] == "labels":
         return py_strip(content) in set(task["labels"])
     if task["kind"] == "frames":
         return parse_frame(content, set(task["intents"]), set(task["slot_types"])) is not None
+    if task["kind"] == "json":
+        from ..jsontask import parse
+
+        return parse(content, task["schema"]) is not None
     raise ValueError(f"unknown task kind {task['kind']!r}")
 
 
@@ -122,7 +126,7 @@ def student_input(request: dict, prefix: str = "", suffix: str = "") -> str:
 
 
 def task_from_dir(task_dir) -> dict:
-    """The task schema the rule needs, from a prepared data dir (``labels.txt`` or ``intents.txt`` + ``slot_types.txt``)."""
+    """The task schema the rule needs, from a prepared data dir."""
     from pathlib import Path
 
     d = Path(task_dir)
@@ -132,6 +136,8 @@ def task_from_dir(task_dir) -> dict:
 
     if (d / "slot_types.txt").exists():
         return {"kind": "frames", "intents": lines("intents.txt"), "slot_types": lines("slot_types.txt")}
+    if (d / "schema.json").exists():
+        return {"kind": "json", "schema": json.loads((d / "schema.json").read_text(encoding="utf-8"))}
     return {"kind": "labels", "labels": lines("labels.txt")}
 
 

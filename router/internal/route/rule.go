@@ -9,8 +9,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -19,12 +22,117 @@ const (
 	Bypass   = "bypass"
 )
 
+// Schema is the stdlib-compatible JSON Schema subset shared with mikan/jsontask.py.
+type Schema struct {
+	Types                []string           `json:"-"`
+	RawType              json.RawMessage    `json:"type,omitempty"`
+	Properties           map[string]*Schema `json:"properties,omitempty"`
+	Required             []string           `json:"required,omitempty"`
+	AdditionalProperties *bool              `json:"additionalProperties,omitempty"`
+	Items                *Schema            `json:"items,omitempty"`
+	Enum                 []any              `json:"enum,omitempty"`
+	MinLength            *int               `json:"minLength,omitempty"`
+}
+
+func (s *Schema) UnmarshalJSON(data []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	for k := range raw {
+		switch k {
+		case "type", "properties", "required", "additionalProperties", "items", "enum", "minLength",
+			"$schema", "title", "description":
+		default:
+			return fmt.Errorf("unsupported JSON Schema keyword %q", k)
+		}
+	}
+	if v, ok := raw["type"]; ok {
+		var single string
+		if err := json.Unmarshal(v, &single); err == nil {
+			s.Types = []string{single}
+		} else {
+			var multi []string
+			if err := json.Unmarshal(v, &multi); err != nil || len(multi) == 0 {
+				return errors.New("schema 'type' must be a string or non-empty string array")
+			}
+			s.Types = multi
+		}
+		for _, t := range s.Types {
+			switch t {
+			case "object", "array", "string", "number", "integer", "boolean", "null":
+			default:
+				return fmt.Errorf("unsupported schema type %q", t)
+			}
+		}
+	}
+	if v, ok := raw["properties"]; ok {
+		if err := json.Unmarshal(v, &s.Properties); err != nil {
+			return err
+		}
+	}
+	if v, ok := raw["required"]; ok {
+		if err := json.Unmarshal(v, &s.Required); err != nil {
+			return err
+		}
+	}
+	if v, ok := raw["additionalProperties"]; ok {
+		var ap bool
+		if err := json.Unmarshal(v, &ap); err != nil {
+			return err
+		}
+		s.AdditionalProperties = &ap
+	}
+	if v, ok := raw["items"]; ok {
+		var item Schema
+		if err := json.Unmarshal(v, &item); err != nil {
+			return err
+		}
+		s.Items = &item
+	}
+	if v, ok := raw["enum"]; ok {
+		dec := json.NewDecoder(bytes.NewReader(v))
+		dec.UseNumber()
+		var enum []any
+		if err := dec.Decode(&enum); err != nil || len(enum) == 0 {
+			return errors.New("schema 'enum' must be a non-empty array")
+		}
+		s.Enum = enum
+	}
+	if v, ok := raw["minLength"]; ok {
+		var ml int
+		if err := json.Unmarshal(v, &ml); err != nil || ml < 0 {
+			return errors.New("schema 'minLength' must be a non-negative integer")
+		}
+		s.MinLength = &ml
+	}
+	return nil
+}
+
+func (s *Schema) validateSchema() error {
+	if s == nil {
+		return errors.New("nil schema")
+	}
+	for _, prop := range s.Properties {
+		if err := prop.validateSchema(); err != nil {
+			return err
+		}
+	}
+	if s.Items != nil {
+		if err := s.Items.validateSchema(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Task is the output schema the student is checked against.
 type Task struct {
-	Kind      string   `json:"kind"` // "labels" or "frames"
+	Kind      string   `json:"kind"` // "labels", "frames" or "json"
 	Labels    []string `json:"labels,omitempty"`
 	Intents   []string `json:"intents,omitempty"`
 	SlotTypes []string `json:"slot_types,omitempty"`
+	Schema    *Schema  `json:"schema,omitempty"`
 
 	labelSet, intentSet, slotSet map[string]bool
 }
@@ -49,8 +157,15 @@ func (t *Task) Prepare() error {
 			return errors.New("a frames task needs intents")
 		}
 		t.intentSet, t.slotSet = toSet(t.Intents), toSet(t.SlotTypes)
+	case "json":
+		if t.Schema == nil {
+			return errors.New("a json task needs a schema")
+		}
+		if err := t.Schema.validateSchema(); err != nil {
+			return err
+		}
 	default:
-		return errors.New(`task kind must be "labels" or "frames"`)
+		return errors.New(`task kind must be "labels", "frames" or "json"`)
 	}
 	return nil
 }
@@ -98,10 +213,183 @@ func Answer(content string, t *Task) string {
 
 // Valid reports whether an answer (already passed through Answer) is a valid output for the task.
 func Valid(answer string, t *Task) bool {
-	if t.Kind == "labels" {
+	switch t.Kind {
+	case "labels":
 		return t.labelSet[PyStrip(answer)]
+	case "frames":
+		return ParseFrame(answer, t.intentSet, t.slotSet)
+	case "json":
+		return ParseJSON(answer, t.Schema)
+	default:
+		return false
 	}
-	return ParseFrame(answer, t.intentSet, t.slotSet)
+}
+
+func jsonNumberEqual(a, b json.Number) bool {
+	if !strings.ContainsAny(a.String(), ".eE") && !strings.ContainsAny(b.String(), ".eE") {
+		if ia, errA := strconv.ParseInt(a.String(), 10, 64); errA == nil {
+			if ib, errB := strconv.ParseInt(b.String(), 10, 64); errB == nil {
+				return ia == ib
+			}
+		}
+		return a.String() == b.String()
+	}
+	fa, errA := a.Float64()
+	fb, errB := b.Float64()
+	return errA == nil && errB == nil && fa == fb
+}
+
+func jsonEqual(a, b any) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	switch va := a.(type) {
+	case bool:
+		vb, ok := b.(bool)
+		return ok && va == vb
+	case string:
+		vb, ok := b.(string)
+		return ok && va == vb
+	case json.Number:
+		vb, ok := b.(json.Number)
+		return ok && jsonNumberEqual(va, vb)
+	case []any:
+		vb, ok := b.([]any)
+		if !ok || len(va) != len(vb) {
+			return false
+		}
+		for i := range va {
+			if !jsonEqual(va[i], vb[i]) {
+				return false
+			}
+		}
+		return true
+	case map[string]any:
+		vb, ok := b.(map[string]any)
+		if !ok || len(va) != len(vb) {
+			return false
+		}
+		for k, x := range va {
+			y, exists := vb[k]
+			if !exists || !jsonEqual(x, y) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func matchesJSONType(val any, t string) bool {
+	switch t {
+	case "null":
+		return val == nil
+	case "boolean":
+		_, ok := val.(bool)
+		return ok
+	case "integer":
+		n, ok := val.(json.Number)
+		return ok && !strings.ContainsAny(n.String(), ".eE")
+	case "number":
+		n, ok := val.(json.Number)
+		if !ok {
+			return false
+		}
+		f, err := n.Float64()
+		return err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
+	case "string":
+		_, ok := val.(string)
+		return ok
+	case "array":
+		_, ok := val.([]any)
+		return ok
+	case "object":
+		_, ok := val.(map[string]any)
+		return ok
+	}
+	return false
+}
+
+func validateJSONValue(val any, s *Schema) bool {
+	if len(s.Enum) > 0 {
+		matched := false
+		for _, e := range s.Enum {
+			if jsonEqual(val, e) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	if len(s.Types) > 0 {
+		matched := false
+		for _, t := range s.Types {
+			if matchesJSONType(val, t) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	switch v := val.(type) {
+	case string:
+		if s.MinLength != nil && utf8.RuneCountInString(v) < *s.MinLength {
+			return false
+		}
+	case []any:
+		if s.Items != nil {
+			for _, el := range v {
+				if !validateJSONValue(el, s.Items) {
+					return false
+				}
+			}
+		}
+	case map[string]any:
+		for _, req := range s.Required {
+			if _, ok := v[req]; !ok {
+				return false
+			}
+		}
+		if s.AdditionalProperties != nil && !*s.AdditionalProperties {
+			for k := range v {
+				if _, ok := s.Properties[k]; !ok {
+					return false
+				}
+			}
+		}
+		for k, elem := range v {
+			if prop, ok := s.Properties[k]; ok && !validateJSONValue(elem, prop) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// ParseJSON mirrors mikan.jsontask.parse with a schema.
+func ParseJSON(raw string, s *Schema) bool {
+	if s == nil {
+		return false
+	}
+	text := PyStrip(raw)
+	if text == "" {
+		return false
+	}
+	var check json.RawMessage
+	if json.Unmarshal([]byte(text), &check) != nil {
+		return false
+	}
+	dec := json.NewDecoder(bytes.NewReader(check))
+	dec.UseNumber()
+	var val any
+	if dec.Decode(&val) != nil {
+		return false
+	}
+	return validateJSONValue(val, s)
 }
 
 func isString(raw json.RawMessage) bool { return len(raw) > 0 && raw[0] == '"' }

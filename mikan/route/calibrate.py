@@ -20,16 +20,20 @@ import math
 from pathlib import Path
 
 from .. import frames as fr
+from .. import jsontask as jt
 from .rule import AGGREGATES, STUDENT, aggregate, decide, py_strip, valid
 
 
 def same_answer(a: str, b: str, task: dict) -> bool:
-    """Whether two raw answers would be scored identically (equal text, or equal frames)."""
+    """Whether two raw answers would be scored identically (equal text, frames, or JSON)."""
     if py_strip(a) == py_strip(b):
         return True
     if task["kind"] == "frames":
         fa, fb = fr.parse(a), fr.parse(b)
         return fa is not None and fb is not None and fr.exact_match(fa, fb)
+    if task["kind"] == "json":
+        pa, pb = jt.parse(a, task["schema"]), jt.parse(b, task["schema"])
+        return pa is not None and pb is not None and jt.exact_match(pa, pb, task["schema"])
     return False
 
 

@@ -27,6 +27,7 @@ def test_committed_fixtures_match_the_rule(tmp_path):
 def test_answer_is_evaluation_postprocessing(text):
     assert answer(text, LABELS) == postprocess(text, first_line=True)
     assert answer(text, {"kind": "frames", "intents": [], "slot_types": []}) == postprocess(text, first_line=False)
+    assert answer(text, {"kind": "json", "schema": {"type": "object"}}) == postprocess(text, first_line=False)
 
 
 def test_aggregates_and_decide():
@@ -92,6 +93,15 @@ def test_calibration_edge_cases(tmp_path):
                                       "system_vs_api": pytest.approx(0.4)}
     assert same_answer('{"intent": "x", "slots": []}', ' {"slots": [], "intent": "x"}',
                        {"kind": "frames", "intents": ["x"], "slot_types": []})
+    jschema = {
+        "type": "object",
+        "properties": {"items": {"type": "array", "items": {"type": "string"}}},
+        "required": ["items"],
+        "additionalProperties": False,
+    }
+    assert same_answer('{"items": ["Alpha", "Beta"]}', '{"items": ["beta", "alpha"]}',
+                       {"kind": "json", "schema": jschema})
+    assert not same_answer('{"items": ["Alpha"]}', '{"extra": 1}', {"kind": "json", "schema": jschema})
 
 
 def test_cli_calibrate_and_report(tmp_path, capsys):
@@ -140,3 +150,24 @@ def test_score_helpers():
     assert cut([5, 6, 99, 7], [-0.1, -0.2, -0.3, -0.4], {99}) == [-0.1, -0.2]
     with pytest.raises(ValueError):
         calibration_rows(rows, 10)
+
+
+def test_cli_config_for_json_task(tmp_path):
+    from mikan.distil.cli import main
+
+    schema = {"type": "object", "properties": {"a": {"type": "string"}}, "required": ["a"], "additionalProperties": False}
+    (tmp_path / "schema.json").write_text(json.dumps(schema))
+    (tmp_path / "task.yaml").write_text("name: j\nkind: json\nmetric: accuracy\ndelta: 0.03\nschema_file: schema.json\n")
+    from mikan.tasks import TaskConfig
+    task = TaskConfig.load(tmp_path / "task.yaml")
+    (tmp_path / "route.json").write_text(json.dumps({
+        "aggregate": "min", "threshold": -0.1, "task_sha256": task.sha256,
+    }))
+    assert main([
+        "route", "config", "--task", str(tmp_path / "task.yaml"), "--route", str(tmp_path / "route.json"),
+        "--student-url", "http://s:8000/v1", "--student-model", "m", "--upstream-url", "https://api.example.com/v1",
+        "--out", str(tmp_path / "router.json"),
+    ]) == 0
+    cfg = json.loads((tmp_path / "router.json").read_text())
+    assert cfg["task"] == {"kind": "json", "schema": schema}
+    assert cfg["student"]["structured_outputs"] == {"json": schema}

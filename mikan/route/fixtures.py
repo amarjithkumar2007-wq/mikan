@@ -20,6 +20,52 @@ from .rule import BYPASS, UPSTREAM, bypass_reason, decide, student_input
 
 LABELS = {"kind": "labels", "labels": ["card_lost", "refund", "top_up"]}
 FRAMES = {"kind": "frames", "intents": ["alarm_set", "play_music"], "slot_types": ["song_name", "time"]}
+JSON_NER = {
+    "kind": "json",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "entities": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "type": {"type": "string", "enum": ["person", "location"]},
+                        "text": {"type": "string", "minLength": 2},
+                    },
+                    "required": ["type", "text"],
+                    "additionalProperties": False,
+                },
+            }
+        },
+        "required": ["entities"],
+        "additionalProperties": False,
+    },
+}
+JSON_TYPES = {
+    "kind": "json",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "count": {"type": "integer"},
+            "score": {"type": "number"},
+            "ok": {"type": "boolean"},
+            "note": {"type": ["string", "null"]},
+        },
+        "required": ["count", "score", "ok"],
+        "additionalProperties": False,
+    },
+}
+# what `mikan distil` infers for an optional enum field (values seen in the logs, plus null)
+JSON_ENUM_NULL = {
+    "kind": "json",
+    "schema": {
+        "type": "object",
+        "properties": {"type": {"type": ["string", "null"], "enum": ["a", "b", None]}},
+        "required": ["type"],
+        "additionalProperties": False,
+    },
+}
 SYSTEM = "You classify customer messages into exactly one intent.\n\nIntents:\n- card_lost\n- refund\n- top_up"
 
 
@@ -86,6 +132,33 @@ def cases() -> list[dict]:
         ("frames-utf8", FRAMES, "min", -0.05, req(), frame("play_music", (("song_name", "café 東京"),)), hi),
         ("frames-whitespace-around", FRAMES, "min", -0.05, req(), "\n " + frame() + "  ", hi),
         ("frames-not-json", FRAMES, "min", -0.05, req(), "alarm_set", hi),
+        # json: validity
+        ("json-valid", JSON_NER, "min", -0.05, req("Alice in Paris"),
+         '{"entities": [{"type": "person", "text": "Alice"}, {"type": "location", "text": "Paris"}]}', hi),
+        ("json-empty-array", JSON_NER, "min", -0.05, req("nothing"), '{"entities": []}', hi),
+        ("json-two-lines-whole", JSON_NER, "min", -0.05, req("nothing"), '{"entities":\n []}', hi),
+        ("json-unknown-enum", JSON_NER, "min", -0.05, req("Alice"),
+         '{"entities": [{"type": "org", "text": "Alice"}]}', hi),
+        ("json-min-length-fail", JSON_NER, "min", -0.05, req("A"),
+         '{"entities": [{"type": "person", "text": "A"}]}', hi),
+        ("json-min-length-utf8-runes", JSON_NER, "min", -0.05, req("€"),
+         '{"entities": [{"type": "location", "text": "€"}]}', hi),  # 3 UTF-8 bytes, 1 Unicode rune (< 2)
+        ("json-extra-property", JSON_NER, "min", -0.05, req("nothing"), '{"entities": [], "extra": 1}', hi),
+        ("json-missing-required", JSON_NER, "min", -0.05, req("nothing"), '{}', hi),
+        ("json-trailing-garbage", JSON_NER, "min", -0.05, req("nothing"), '{"entities": []} ok', hi),
+        ("json-nan-rejected", JSON_TYPES, "min", -0.05, req(), '{"count": 1, "score": NaN, "ok": true}', hi),
+        ("json-types-valid", JSON_TYPES, "min", -0.05, req(),
+         '{"count": 3, "score": 1.5, "ok": false, "note": null}', hi),
+        ("json-bool-not-int", JSON_TYPES, "min", -0.05, req(),
+         '{"count": true, "score": 1.5, "ok": false}', hi),
+        ("json-float-not-int", JSON_TYPES, "min", -0.05, req(),
+         '{"count": 1.0, "score": 1.5, "ok": false}', hi),
+        ("json-bool-not-number", JSON_TYPES, "min", -0.05, req(),
+         '{"count": 1, "score": false, "ok": true}', hi),
+        ("json-enum-null-valid", JSON_ENUM_NULL, "min", -0.05, req(), '{"type": null}', hi),
+        ("json-enum-value-valid", JSON_ENUM_NULL, "min", -0.05, req(), '{"type": "b"}', hi),
+        ("json-enum-unknown", JSON_ENUM_NULL, "min", -0.05, req(), '{"type": "c"}', hi),
+        ("json-enum-null-string", JSON_ENUM_NULL, "min", -0.05, req(), '{"type": "null"}', hi),
         # requests
         ("request-tools-bypass", LABELS, "min", -0.05, req(tools=[{"type": "function"}]), "refund", hi),
         ("request-n2-bypass", LABELS, "min", -0.05, req(n=2), "refund", hi),

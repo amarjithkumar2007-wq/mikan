@@ -1,0 +1,60 @@
+{
+  "name": "json-enum-value-valid",
+  "task": {
+    "kind": "json",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "a",
+            "b",
+            null
+          ]
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "route": {
+    "aggregate": "min",
+    "threshold": -0.05
+  },
+  "input_prefix": "",
+  "input_suffix": "",
+  "request": {
+    "model": "api-model",
+    "messages": [
+      {
+        "role": "system",
+        "content": "You classify customer messages into exactly one intent.\n\nIntents:\n- card_lost\n- refund\n- top_up"
+      },
+      {
+        "role": "user",
+        "content": "where is my refund"
+      }
+    ]
+  },
+  "student": {
+    "content": "{\"type\": \"b\"}",
+    "logprobs": [
+      -0.001,
+      -0.002
+    ]
+  },
+  "expect": {
+    "bypass": null,
+    "student_input": "where is my refund",
+    "answer": "{\"type\": \"b\"}",
+    "valid": true,
+    "score": -0.002,
+    "route": "student"
+  }
+}
