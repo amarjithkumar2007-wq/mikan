@@ -36,23 +36,26 @@ With `power --json`, stdout contains one JSON object with the inputs and power e
 | Command | What it does | Main flags |
 |---|---|---|
 | `python -m mikan.data.banking77` | Banking77 splits, ranked few-shot pool, leakage removal | `--out`, `--seed`, `--val-frac`, `--fewshot-per-label` |
-| `python -m mikan.data.massive` | MASSIVE en-US frames splits, slot-type-covering few-shot pool | `--out`, `--seed`, `--fewshot-per-intent` |
-| `python -m mikan.data.retrieve` | k nearest labelled examples per item (TF-IDF) to `retrieved.jsonl` | `--data`, `--k` |
+| `python -m mikan.data.massive` | MASSIVE frames splits (`en-US`, `de-DE`, `ja-JP`), slot-type-covering few-shot pool | `--out`, `--locale`, `--raw-dir`, `--seed`, `--fewshot-per-intent` |
+| `python -m mikan.data.fewnerd` | Few-NERD 8-coarse-type `json` splits, power-sized golden set, `schema.json` | `--out`, `--raw-dir`, `--seed`, `--n-train`, `--n-val`, `--n-golden`, `--fewshot-per-type` |
+| `python -m mikan.data.retrieve` | k nearest labelled examples per item (TF-IDF, word + CJK n-grams) to `retrieved.jsonl` | `--data`, `--k` |
 
 ### Inference and training (GPU)
 
 | Command | Needs | Main flags |
 |---|---|---|
-| `python -m mikan.intake.vllm_predict` | vLLM | `--model`, `--data`, `--splits`, `--shots` or `--retrieved`, `--free` (unconstrained), `--dtype`, `--tp`, `--quantization`, `--attention-backend`, `--max-model-len`, `--gpu-mem`, `--out` |
+| `python -m mikan.intake.vllm_predict` | vLLM | `--model`, `--data`, `--splits`, `--shots` or `--retrieved`, `--free` (unconstrained), `--dtype`, `--tp`, `--quantization`, `--attention-backend`, `--max-model-len`, `--max-tokens`, `--gpu-mem`, `--out` |
 | `modal run -m mikan.intake.modal_predict` | Modal account | `--splits`, `--role teacher\|student`, `--model`, `--shots`, `--data-dir`, `--out-dir` |
-| `python -m mikan.train.sft` | Unsloth | `--data`, `--task`, `--teacher-dir`, `--model`, `--targets teacher\|gold`, `--n-train`, `--epochs`, `--lr`, `--rank`, `--batch`, `--eval-batch`, `--max-seq`, `--load-in-4bit`, `--eval-limit`, `--seed`, `--out` |
+| `python -m mikan.train.sft` | Unsloth | `--data`, `--task`, `--teacher-dir`, `--model`, `--targets teacher\|gold`, `--n-train`, `--epochs`, `--lr`, `--rank`, `--batch`, `--eval-batch`, `--max-seq`, `--max-new`, `--load-in-4bit`, `--eval-limit`, `--seed`, `--out` |
 | `python -m mikan.train.grpo` | Unsloth | `--data`, `--task`, `--teacher-dir`, `--targets`, `--model`, `--adapter`, `--n-prompts`, `--prompt-offset`, `--steps`, `--num-generations`, `--prompts-per-step`, `--lr`, `--temperature`, `--max-completion`, `--eval-every`, `--eval-batch`, `--eval-limit`, `--out` |
-| `python -m mikan.route.score` | Unsloth | `--model`, `--adapter`, `--task`, `--split`, `--calib-outside` (train items after the first N used for training), `--batch`, `--limit`, `--out` |
+| `python -m mikan.route.score` | Unsloth | `--model`, `--adapter`, `--task`, `--split`, `--calib-outside` (train items after the first N used for training), `--batch`, `--max-new`, `--limit`, `--out` |
 | `python -m mikan.train.kaggle_job push\|status\|pull\|bundle` | Kaggle CLI token | `--configs` (a run grid, or `{"runs": [...]}` with `"script"` one of `sft`, `grpo`, `score`), `--job`, `--runner sft\|teacher`, `--data`, `--dataset`, `--extra NAME=FOLDER` (bundled as `extras/NAME`, referenced as `#extras/NAME`), `--build-dir`, `--timeout-hours` |
 | `modal run -m mikan.serve.modal_phase4` | Modal account | `--step quantize\|eval\|bench\|gguf-convert\|gguf-eval`, `--only`, `--split`, `--variants`, `--systems`, `--smoke`, `--force` (plan in `configs/phase4.json`) |
 
-Named subsets accepted wherever a split is: `smoke` (first 50 val items), `pilot` (first 300 val items), and for
-MASSIVE `train_part1` / `train_part2` (the two halves of train).
+Named subsets accepted wherever a split is: `smoke` (first 50 val items), `pilot` (first 300 val items), and
+`train_part1` / `train_part2`, which split train for a teacher run across two Kaggle sessions: at item 8,127 by
+default, or at `train_part1_end` from the data dir's `parts.json` (written by `mikan.data.fewnerd` so both sessions,
+the second also labelling val and golden, get about the same number of items).
 
 ## File formats
 
@@ -60,12 +63,12 @@ All data files are JSON Lines.
 
 | File | Record |
 |---|---|
-| splits (`train`, `val`, `fewshot`, `golden`) | `{"id", "text", "label"}`; frames tasks add `"frame"`; `fewshot` adds `"rank"` |
+| splits (`train`, `val`, `fewshot`, `golden`) | `{"id", "text", "label"}`; frames tasks add `"frame"`; `json` tasks use `{"id", "text", "json"}`; `fewshot` adds `"rank"` |
 | predictions (`<split>_preds.jsonl`) | `{"id", "pred"}`, the raw model output |
 | run metadata (`<split>_meta.json`) | model, prompt hash, timings, token counts, score against gold |
 | retrieval (`retrieved.jsonl`) | `{"id", "demo_ids": [...]}`, most similar first |
 | log lines (`mikan distil`) | OpenAI Chat `{"request": {"messages"}, "response": {"choices"}}`; OpenAI Batch results `{"custom_id", "response": {"status_code", "body"}}` with the input file `{"custom_id", "body": {"messages"}}`; Anthropic Messages `{"request": {"system", "messages"}, "response": {"content"}}`; Anthropic batch results `{"custom_id", "result"}` with requests `{"custom_id", "params"}`; generic `{"input", "output", "system"?}` |
-| reference answers (`--reference`) | `{"text", "label"}` or `{"text", "frame"}` |
+| reference answers (`--reference`) | `{"text", "label"}`, `{"text", "frame"}`, or `{"text", "json"}` |
 
 A task built from logs (`data/<name>/`) also has `student_system.txt` (the student prompt, read by SFT and GRPO
 instead of the default for its kind) and `intake/`, which stays local: `records.jsonl` (scrubbed calls of the chosen
@@ -80,7 +83,7 @@ Routing files:
 |---|---|
 | scored answers (`<split>_scored.jsonl`) | `{"id", "pred", "token_logprobs": [...]}`, the answer's tokens without the end-of-turn token; `score_meta.json` beside it records the model, adapter and score source |
 | route file (`route.json`) | `aggregate`, `threshold`, `target_disagreement`, `calibration` (n, valid share, kept and escalated shares, disagreements), `per_aggregate` curves, `task_sha256`, `calibration_scored_sha256`, `score_source` |
-| router config (`router.json`) | `listen`, `task` (`kind` with `labels`, or `intents` and `slot_types`), `route` (`aggregate`, `threshold`), `student` (`url`, `model`, `system`, `max_tokens`, `timeout_ms`, `structured_outputs`, `stop_tokens`, `input_prefix`, `input_suffix`, `api_key_env`), `upstream` (`url`, `timeout_ms`, `max_retries`, `api_key_env`), `breaker` (`failures`, `cooldown_ms`), `max_body_bytes`, `provenance` |
+| router config (`router.json`) | `listen`, `task` (`kind` with `labels`, `intents` and `slot_types`, or `schema`), `route` (`aggregate`, `threshold`), `student` (`url`, `model`, `system`, `max_tokens`, `timeout_ms`, `structured_outputs`, `stop_tokens`, `input_prefix`, `input_suffix`, `api_key_env`), `upstream` (`url`, `timeout_ms`, `max_retries`, `api_key_env`), `breaker` (`failures`, `cooldown_ms`), `max_body_bytes`, `provenance` |
 | contract fixture (`router/testdata/*.json`) | `name`, `task`, `route`, `input_prefix`, `input_suffix`, `request`, `student` (`content`, `logprobs`), `expect` (`bypass`, `student_input`, `answer`, `valid`, `score`, `route`) |
 
 The rule: a call bypasses the student if it has tools, `n > 1`, no messages, a last message not from the user, or
@@ -102,14 +105,14 @@ test set.
 | Key | Meaning |
 |---|---|
 | `name` | task name shown in reports |
-| `kind` | `labels` (default) or `frames` |
-| `metric` | primary metric deciding pass/fail: `accuracy` or `macro_f1` (frames: `accuracy` = exact frame match) |
+| `kind` | `labels` (default), `frames`, or `json` |
+| `metric` | primary metric deciding pass/fail: `accuracy` or `macro_f1` (frames/json: `accuracy` = exact match) |
 | `secondary_metrics` | reported alongside, labels tasks only |
 | `delta` | non-inferiority margin as a fraction (0.02 = 2 points) |
 | `confidence` | two-sided CI level (default 0.95) |
 | `power` | target power for the test-set size check (default 0.8) |
 | `n_boot`, `seed` | bootstrap resamples and seed |
-| `labels_file`, `slot_types_file` | label list(s), relative to the config file |
+| `labels_file`, `slot_types_file`, `schema_file` | label list(s) or JSON schema (`kind: json`), relative to the config file |
 | `label_source` | where golden labels come from, printed in the report |
 
 ## Scoring rules
@@ -120,6 +123,11 @@ test set.
   schema. It is correct if the intent and the multiset of (type, value) pairs equal gold, comparing values case- and
   whitespace-insensitively. Reports add intent accuracy, slot precision / recall / F1, validity and groundedness
   (the share of slot values copied from the input).
+- **JSON (`kind: json`):** an output is valid if it parses as JSON (rejecting `NaN`/`Infinity`) and validates against
+  `schema_file` (stdlib JSON Schema subset: `object`, `array`, `string`, `number`, `integer`, `boolean`, `null`,
+  `enum`, `required`, `properties`, `additionalProperties`, `items`, `minLength`). It is correct if canonical JSON
+  matches gold (arrays compared as multisets; non-enum strings case- and whitespace-insensitive; enum strings exact).
+  Reports add field precision / recall / F1, validity and groundedness (the share of non-enum strings in the input).
 - System `a` is the reference (teacher) and `b` the candidate (student); every difference is `a − b`, so positive
   means the student is worse.
 
@@ -143,7 +151,7 @@ rate; worse students do not pass.
 ```text
 mikan/
   eval/          metrics, paired statistics, power, synthetic data, reports, sweep, CLI
-  data/          dataset preparation (Banking77, MASSIVE) and retrieval
+  data/          dataset preparation (Banking77, MASSIVE, Few-NERD) and retrieval
   intake/        batch prediction with vLLM (local, Modal, Kaggle teacher runner); API log readers (logs.py)
   train/         LoRA SFT and GRPO trainers, targets and student prompts, Kaggle driver
   serve/         merge and 4-bit quantization (W4A16, GGUF), evaluation and serving benchmark on Modal
@@ -151,6 +159,7 @@ mikan/
   distil/        tasks from logs: inference, golden sampling and review, the `mikan distil` driver and CLI
   route/         fallback routing: the rule, scoring, threshold calibration, reports, Go contract fixtures
   frames.py      frame parsing, metrics and GRPO reward
+  jsontask.py    general JSON schema validation, canonicalisation, field F1, grounding and GRPO reward
   prompts.py     teacher prompts
   tasks.py       task config loader
 tasks/           pre-registered task configs
