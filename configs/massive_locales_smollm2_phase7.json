@@ -1,0 +1,4 @@
+[
+  {"name": "sft-massive-de-smollm2-1.7b-teacher", "gpu": 0, "model": "HuggingFaceTB/SmolLM2-1.7B-Instruct", "task": "massive-de", "teacher_dir": "massive-de-teacher", "targets": "teacher", "eval_batch": 16},
+  {"name": "sft-massive-ja-smollm2-1.7b-teacher", "gpu": 1, "model": "HuggingFaceTB/SmolLM2-1.7B-Instruct", "task": "massive-ja", "teacher_dir": "massive-ja-teacher", "targets": "teacher", "eval_batch": 16}
+]

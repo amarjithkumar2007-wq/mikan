@@ -1,0 +1,4 @@
+[
+  {"name": "sft-fewnerd-smollm2-1.7b-teacher", "gpu": 0, "model": "HuggingFaceTB/SmolLM2-1.7B-Instruct", "task": "fewnerd", "teacher_dir": "fewnerd-teacher", "targets": "teacher", "batch": 16, "eval_batch": 16, "max_seq": 512, "max_new": 256},
+  {"name": "grpo-fewnerd-smollm2-1.7b-from-sft", "gpu": 0, "script": "grpo", "model": "HuggingFaceTB/SmolLM2-1.7B-Instruct", "task": "fewnerd", "teacher_dir": "fewnerd-teacher", "targets": "teacher", "adapter": "@runs/sft-fewnerd-smollm2-1.7b-teacher/best_adapter", "n_prompts": 3000, "prompts_per_step": 2, "steps": 250, "eval_every": 50, "eval_batch": 16, "max_seq": 512, "max_completion": 256}
+]
