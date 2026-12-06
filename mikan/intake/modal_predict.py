@@ -16,7 +16,8 @@ Per-item retrieved examples (``--retrieved 8``, frames and json tasks) and detac
 the task's data files go up with the call, prompts are built remotely by the same code as the Kaggle runner
 (``vllm_predict.build_job``), and the raw result is written to the ``mikan-runs`` Volume. With ``--background``
 the call is spawned and the command returns, so the laptop can be shut down; run under ``modal run --detach``.
-Collect later (scores against gold and writes the run folder locally; says so if still running):
+Collect later (scores against gold and writes the run folder locally; says so if still running). ``--model`` picks another
+teacher build (e.g. the GPTQ one used on Kaggle, with ``--dtype float16`` to match it):
 
     uv run modal run --detach -m mikan.intake.modal_predict --data-dir data/fewnerd --retrieved 8 \
         --splits train,val,golden --out-dir runs/fewnerd-teacher-modal-knn8 --background
@@ -105,11 +106,11 @@ def teacher_batch(job: dict) -> dict:
     setup = built["setup"]
     result = predict(job["model"], built["system"], built["texts"], setup["choices"],
                      max_model_len=built["max_len"], json_schema=setup["json_schema"],
-                     max_tokens=job["max_tokens"] or setup["max_tokens"])
+                     max_tokens=job["max_tokens"] or setup["max_tokens"], dtype=job.get("dtype", "auto"))
     record = {
         "meta": {"role": "teacher", "model": job["model"], "gpu": GPU["teacher"], "shots": job["shots"],
                  "retrieved_k": job["retrieved"], "constrained": job["constrained"], "kind": setup["kind"],
-                 "prompt_sha256": built["prompt_sha256"], "max_model_len": built["max_len"],
+                 "prompt_sha256": built["prompt_sha256"], "max_model_len": built["max_len"], "dtype": job.get("dtype", "auto"),
                  **{k: v for k, v in result.items() if k != "preds"}},
         "splits": {s: [r["id"] for r in built["rows"][s]] for s in job["splits"]},
         "preds": result["preds"],
@@ -174,6 +175,7 @@ def main(
     background: bool = False,
     max_tokens: int = 0,
     collect: bool = False,
+    dtype: str = "auto",
 ):
     from mikan.intake.runs import load_split, write_run
     from mikan.prompts import prompt_sha256, task_setup
@@ -193,7 +195,7 @@ def main(
         if not out_dir:
             raise SystemExit("--out-dir is required for batch jobs (its name keys the result in the Volume)")
         return _batch(model, data, [s.strip() for s in splits.split(",") if s.strip()], shots, retrieved,
-                      constrained, Path(out_dir), background, max_tokens)
+                      constrained, Path(out_dir), background, max_tokens, dtype)
     setup = task_setup(data, shots, constrained)
     system, structured = setup["system"], setup["kind"] != "labels"
 
@@ -236,7 +238,7 @@ def main(
 
 
 def _batch(model: str, data: Path, splits: list[str], shots: int, retrieved: int, constrained: bool, out: Path,
-           background: bool, max_tokens: int) -> None:
+           background: bool, max_tokens: int, dtype: str = "auto") -> None:
     import json
 
     from mikan.intake.vllm_predict import build_job
@@ -244,7 +246,7 @@ def _batch(model: str, data: Path, splits: list[str], shots: int, retrieved: int
     built = build_job(data, splits, shots, retrieved, constrained)  # fail fast here, and report what will run
     job = {"name": out.name, "model": model, "data_name": data.name, "files": ship_files(data), "splits": splits,
            "shots": 0 if retrieved else shots, "retrieved": retrieved, "constrained": constrained,
-           "max_tokens": max_tokens}
+           "max_tokens": max_tokens, "dtype": dtype}
     print(f"teacher {model} on {GPU['teacher']}: {len(built['texts'])} items from {splits}, "
           f"{'knn' + str(retrieved) if retrieved else str(shots) + '-shot'}, context {built['max_len']}, "
           f"prompt {built['prompt_sha256'][:12]}")

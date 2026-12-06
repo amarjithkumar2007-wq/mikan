@@ -145,8 +145,12 @@ def push(configs: Path, job: str, timeout_hours: float, runner: str = "sft", dat
         "kernel_sources": [],
         "model_sources": [],
     }, indent=2))
-    kaggle("kernels", "push", "-p", str(k_dir), "--accelerator", "NvidiaTeslaT4",
-           "-t", str(int(timeout_hours * 3600)))
+    res = kaggle("kernels", "push", "-p", str(k_dir), "--accelerator", "NvidiaTeslaT4",
+                 "-t", str(int(timeout_hours * 3600)), capture=True)
+    out = (res.stdout or "") + (res.stderr or "")
+    print(out.strip())
+    if "push error" in out.lower():  # the CLI exits 0 on refused pushes, e.g. "Maximum batch GPU session count"
+        raise SystemExit(f"Kaggle refused the kernel push for {job}; the bundle dataset is uploaded, push again later")
     print(f"pushed {user}/{job}; check with: uv run python -m mikan.train.kaggle_job status --job {job}")
 
 

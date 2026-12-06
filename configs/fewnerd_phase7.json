@@ -1,7 +1,0 @@
-[
-  {"name": "sft-fewnerd-qwen3-0.6b-teacher", "gpu": 0, "model": "Qwen/Qwen3-0.6B", "task": "fewnerd", "teacher_dir": "fewnerd-teacher", "targets": "teacher", "batch": 16, "eval_batch": 64, "max_seq": 512, "max_new": 256},
-  {"name": "grpo-fewnerd-qwen3-0.6b-from-sft", "gpu": 0, "script": "grpo", "model": "Qwen/Qwen3-0.6B", "task": "fewnerd", "teacher_dir": "fewnerd-teacher", "targets": "teacher", "adapter": "@runs/sft-fewnerd-qwen3-0.6b-teacher/best_adapter", "n_prompts": 3000, "steps": 250, "eval_every": 50, "eval_batch": 64, "max_seq": 512, "max_completion": 256},
-  {"name": "sft-fewnerd-qwen3-1.7b-teacher", "gpu": 1, "model": "Qwen/Qwen3-1.7B", "task": "fewnerd", "teacher_dir": "fewnerd-teacher", "targets": "teacher", "batch": 16, "eval_batch": 64, "max_seq": 512, "max_new": 256},
-  {"name": "sft-fewnerd-smollm2-1.7b-teacher", "gpu": 1, "model": "HuggingFaceTB/SmolLM2-1.7B-Instruct", "task": "fewnerd", "teacher_dir": "fewnerd-teacher", "targets": "teacher", "batch": 16, "eval_batch": 64, "max_seq": 512, "max_new": 256},
-  {"name": "grpo-fewnerd-smollm2-1.7b-from-sft", "gpu": 1, "script": "grpo", "model": "HuggingFaceTB/SmolLM2-1.7B-Instruct", "task": "fewnerd", "teacher_dir": "fewnerd-teacher", "targets": "teacher", "adapter": "@runs/sft-fewnerd-smollm2-1.7b-teacher/best_adapter", "n_prompts": 3000, "steps": 250, "eval_every": 50, "eval_batch": 64, "max_seq": 512, "max_completion": 256}
-]
