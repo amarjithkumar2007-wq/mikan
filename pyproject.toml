@@ -1,6 +1,6 @@
 [project]
 name = "mikan"
-version = "0.2.0"
+version = "0.3.0"
 description = "Distil a large model's behaviour on one narrow task into a small open model, with a pre-registered non-inferiority evaluation."
 license = "Apache-2.0"
 license-files = ["LICENSE"]
