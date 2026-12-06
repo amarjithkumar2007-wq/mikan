@@ -51,7 +51,7 @@ With `power --json`, stdout contains one JSON object with the inputs and power e
 | `python -m mikan.route.score` | Unsloth | `--model`, `--adapter`, `--task`, `--split`, `--calib-outside` (train items after the first N used for training), `--batch`, `--max-new`, `--limit`, `--out` |
 | `python -m mikan.train.kaggle_job push\|status\|pull\|bundle` | Kaggle CLI token | `--configs` (a run grid, or `{"runs": [...]}` with `"script"` one of `sft`, `grpo`, `score`), `--job`, `--runner sft\|teacher`, `--data`, `--dataset`, `--extra NAME=FOLDER` (bundled as `extras/NAME`, referenced as `#extras/NAME`), `--build-dir`, `--timeout-hours` |
 | `modal run -m mikan.train.modal_train` | Modal account | a run grid on Modal L4s, one container per `gpu` queue, same bundle and flags as `kaggle_job`: `--configs`, `--job`, `--data`, `--smoke` (tiny runs to test the grid), `--background` (with `modal run --detach`; outputs kept in the `mikan-runs` Volume), `--collect` (downloads to `runs/modal/<job>/` once every queue is done) |
-| `modal run -m mikan.serve.modal_phase4` | Modal account | `--step quantize\|eval\|bench\|gguf-convert\|gguf-eval`, `--only`, `--split`, `--variants`, `--systems`, `--smoke`, `--force` (plan in `configs/phase4.json`) |
+| `modal run -m mikan.serve.modal_phase4` | Modal account | `--step quantize\|eval\|bench\|gguf-convert\|gguf-eval`, `--only`, `--split`, `--variants`, `--systems`, `--smoke`, `--force`, `--plan-file` (default `configs/phase4.json`; a plan's `"out"` names its runs folder) |
 
 Named subsets accepted wherever a split is: `smoke` (first 50 val items), `pilot` (first 300 val items), and
 `train_part1` / `train_part2`, which split train for a teacher run across two Kaggle sessions: at item 8,127 by
