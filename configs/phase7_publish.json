@@ -1,0 +1,168 @@
+{
+  "_comment": "Phase 7 publishing plan, fixed before any quantized Phase 7 model predicts golden. Same recipe and rules as configs/phase4.json: pass/fail uses each task's pre-registered delta (tasks/*.yaml) against the cached teacher golden predictions; a version is published only if it passes. Adapters are the exact files of the private Hub repos (hub_commit, adapter_sha256), copied into the mikan-models Volume.",
+  "out": "runs/phase7-publish",
+  "students": {
+    "fewnerd-qwen3-0.6b-grpo": {
+      "task": "fewnerd",
+      "base": "Qwen/Qwen3-0.6B",
+      "adapter": "/models/adapters/fewnerd-qwen3-0.6b-grpo",
+      "revision": null,
+      "hub_repo": "mikan-research/fewnerd-qwen3-0.6b-grpo-lora",
+      "hub_commit": "28e666f79b2cd28ffa745cae4955be3dd7089155",
+      "adapter_sha256": "660054f1e959c7305f633d05d11702aa929133125e3aa00f87aa52c5bf95ef1b",
+      "original_run": "runs/kaggle/mikan-fewnerd-students-a/runs/grpo-fewnerd-qwen3-0.6b-from-sft"
+    },
+    "fewnerd-smollm2-1.7b-grpo": {
+      "task": "fewnerd",
+      "base": "HuggingFaceTB/SmolLM2-1.7B-Instruct",
+      "adapter": "/models/adapters/fewnerd-smollm2-1.7b-grpo",
+      "revision": null,
+      "hub_repo": "mikan-research/fewnerd-smollm2-1.7b-grpo-lora",
+      "hub_commit": "8f1d7d4225168f90a8c78827b815a54a5dafcd37",
+      "adapter_sha256": "52261940fa405522da60d223f765ded7ed8d42b38aa2cc306242e41a62c0bfe3",
+      "original_run": "runs/modal/fewnerd-smollm2/runs/grpo-fewnerd-smollm2-1.7b-from-sft"
+    },
+    "massive-de-qwen3-0.6b": {
+      "task": "massive-de",
+      "base": "Qwen/Qwen3-0.6B",
+      "adapter": "/models/adapters/massive-de-qwen3-0.6b",
+      "revision": null,
+      "hub_repo": "mikan-research/massive-de-qwen3-0.6b-lora",
+      "hub_commit": "a2cf2facef5057b84a1872783ac0ec6e56cc4e43",
+      "adapter_sha256": "2e16e2def4791229ef3f030e0ee1888a92ad87dda67f29aaa830519dcbc59ecb",
+      "original_run": "runs/kaggle/mikan-massive-locale-students/runs/sft-massive-de-qwen3-0.6b-teacher"
+    },
+    "massive-ja-qwen3-0.6b": {
+      "task": "massive-ja",
+      "base": "Qwen/Qwen3-0.6B",
+      "adapter": "/models/adapters/massive-ja-qwen3-0.6b",
+      "revision": null,
+      "hub_repo": "mikan-research/massive-ja-qwen3-0.6b-lora",
+      "hub_commit": "85e0a1969a835e4bbcc9a3e2454eba6a7b52563e",
+      "adapter_sha256": "d026a5cde4b6de175073894f3bc5da897abed397d37c611966de94cc31aac305",
+      "original_run": "runs/kaggle/mikan-massive-locale-students/runs/sft-massive-ja-qwen3-0.6b-teacher"
+    }
+  },
+  "tasks": {
+    "fewnerd": {
+      "data": "data/fewnerd",
+      "config": "tasks/fewnerd.yaml",
+      "teacher_run": "runs/fewnerd-teacher-modal-knn8",
+      "teacher": {
+        "model": "Qwen/Qwen3-30B-A3B-Instruct-2507-FP8",
+        "prompt": "retrieved",
+        "k": 8,
+        "dtype": "auto"
+      }
+    },
+    "massive-de": {
+      "data": "data/massive-de",
+      "config": "tasks/massive-de.yaml",
+      "teacher_run": "runs/massive-de-teacher-knn8",
+      "teacher": {
+        "model": "JunHowie/Qwen3-30B-A3B-Instruct-2507-GPTQ-Int4",
+        "prompt": "retrieved",
+        "k": 8,
+        "dtype": "float16"
+      }
+    },
+    "massive-ja": {
+      "data": "data/massive-ja",
+      "config": "tasks/massive-ja.yaml",
+      "teacher_run": "runs/massive-ja-teacher-knn8",
+      "teacher": {
+        "model": "JunHowie/Qwen3-30B-A3B-Instruct-2507-GPTQ-Int4",
+        "prompt": "retrieved",
+        "k": 8,
+        "dtype": "float16"
+      }
+    }
+  },
+  "quantization": {
+    "library": "llmcompressor==0.8.1 (compressed-tensors 0.12.2, the version vLLM 0.13 reads)",
+    "method": "GPTQ",
+    "scheme": "W4A16",
+    "group_size": 128,
+    "ignore": [
+      "lm_head"
+    ],
+    "merge": "LoRA merged into the bf16 base with peft merge_and_unload before quantizing",
+    "calibration": {
+      "split": "train",
+      "targets": "teacher",
+      "n": 512,
+      "seed": 0,
+      "max_seq_len": 256,
+      "format": "student chat prompt (thinking off for Qwen3) + teacher target + the tokenizer's end-of-turn token"
+    }
+  },
+  "evaluation": {
+    "engine": "vLLM 0.13.0 offline, greedy",
+    "decision_variant": "w4a16",
+    "variants": {
+      "w4a16": "quantized, constrained decoding (frame JSON schema / task JSON schema): the served system; val, then golden once",
+      "w4a16-free": "quantized, unconstrained: diagnostic, val only",
+      "bf16": "merged unquantized model in vLLM, constrained: diagnostic that separates the quantization loss from the engine change; val and golden"
+    },
+    "max_tokens": {
+      "labels": 24,
+      "frames": 96,
+      "json": 256
+    },
+    "comparisons": [
+      "w4a16 vs teacher (decision, task delta)",
+      "w4a16 vs original adapter golden predictions",
+      "bf16 vs original adapter"
+    ]
+  },
+  "gguf": {
+    "students": "the same four students, from the same merged bf16 models as the w4a16 variant",
+    "llama_cpp_commit": "f5e6915c28f10330885fcb9243a93ae98d3115ab",
+    "llama_cpp_python": "0.3.38, manylinux x86_64 wheel from the GitHub release (bundles the commit above)",
+    "convert": "convert_hf_to_gguf.py at that commit, --outtype bf16",
+    "quant": "Q4_K_M via llama_model_quantize, default parameters",
+    "variant": "q4_k_m",
+    "decoding": "greedy; grammar-constrained (LlamaGrammar.from_json_schema of the frame or task schema); prompt = the training chat template rendered by hand in ChatML (Qwen3: empty think block, thinking off; SmolLM2: none), checked against the HF tokenizer on every val and golden text before conversion",
+    "hardware": "Modal CPU containers with 2 vCPUs (like a free Hugging Face Space), n_threads 2; seconds per request recorded",
+    "order": "val, then golden once",
+    "comparisons": [
+      "q4_k_m vs teacher (decision, task delta)",
+      "q4_k_m vs original adapter",
+      "q4_k_m vs w4a16"
+    ]
+  },
+  "benchmark": {
+    "server": "vllm serve (OpenAI-compatible), prefix caching, CUDA graphs, --generation-config vllm, called on localhost",
+    "gpus": {
+      "student": "L4",
+      "teacher": "L40S"
+    },
+    "inputs": "val items in disjoint ranges (warmup, then each pass), so no pass reuses another's cached prompts",
+    "warmup": 16,
+    "latency_pass": {
+      "concurrency": 1,
+      "n": 200
+    },
+    "throughput_pass": {
+      "concurrency": 64,
+      "n": 768
+    },
+    "rates_usd_per_hour_checked_2026_12_01": {
+      "L4": 0.8,
+      "L40S": 1.95,
+      "cpu_core": 0.0473,
+      "memory_gib": 0.008
+    },
+    "containers": {
+      "L4": {
+        "cpu": 4,
+        "memory_gib": 16
+      },
+      "L40S": {
+        "cpu": 8,
+        "memory_gib": 32
+      }
+    },
+    "cost_per_1k_calls": "container $/hour x throughput-pass wall time / calls x 1000 (excludes start-up)"
+  }
+}
