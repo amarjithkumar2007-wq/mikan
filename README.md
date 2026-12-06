@@ -11,7 +11,9 @@ its teacher, with the pass mark fixed before training begins.
 
 This repository is the pipeline behind it: data preparation, teacher labelling (or your own API logs as the teacher),
 fine-tuning with LoRA and GRPO, the evaluation that decides whether a small model is good enough, and a router
-that serves the student first and falls back to the API when it is unsure. Trained models and datasets are published by
+that serves the student first and falls back to the API when it is unsure. Trained models (LoRA adapters and 4-bit
+versions for vLLM and llama.cpp) for intent classification, voice-command parsing in English, German and Japanese, and
+named-entity extraction are published with their datasets and a browser demo by
 [Mikan Research on Hugging Face](https://huggingface.co/mikan-research).
 
 ## Getting started
@@ -36,5 +38,5 @@ New tasks, models and evaluations are all welcome, as are honest negative result
 
 ## Licence
 
-Code is released under [Apache-2.0](LICENSE). Published models are Apache-2.0 and datasets CC-BY-4.0, crediting
-their original sources.
+Code is released under [Apache-2.0](LICENSE). Published models are Apache-2.0 and datasets CC-BY-4.0, except the
+Few-NERD models and data, which keep their source's CC BY-SA 4.0; all credit their original sources.
