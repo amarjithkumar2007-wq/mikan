@@ -50,8 +50,8 @@ def test_runner_flags():
 
 @pytest.mark.parametrize("configs", ["configs/sft_smoke.json", "configs/sft_phase2.json", "configs/sft_phase2_4b.json",
                                      "configs/massive_grpo_smoke.json", "configs/massive_phase3_a.json",
-                                     "configs/massive_phase3_b.json", "configs/fewnerd_phase7.json",
-                                     "configs/massive_locales_phase7.json"])
+                                     "configs/massive_phase3_b.json", "configs/fewnerd_phase7_a.json", "configs/fewnerd_phase7_b.json",
+                                     "configs/massive_locales_phase7.json", "configs/massive_locales_smollm2_phase7.json"])
 def test_configs_parse_into_trainer_arguments(configs):
     import importlib
 
@@ -240,3 +240,17 @@ def test_json_targets_prompts_and_rewards(tmp_path):
     assert json_r([ref, invented, "bad"], ref=[ref] * 3, text=["Alice arrived"] * 3) == [pytest.approx(1.0), pytest.approx(0.1), 0.0]
     assert valid_r([ref, invented, "bad"]) == [1.0, 1.0, 0.0]
     assert grounded_r([ref, invented, "bad"], text=["Alice arrived"] * 3) == [1.0, 0.0, 0.0]
+
+
+def test_modal_train_smoke_shrinks_every_script_with_real_flags():
+    pytest.importorskip("modal")
+    import json
+
+    from mikan.train.kaggle_runner import SCRIPTS, to_flags
+    from mikan.train.modal_train import SMOKE, shrink
+
+    assert set(SMOKE) == set(SCRIPTS)
+    for cfg in json.loads(open("configs/fewnerd_phase7_b.json").read()):
+        small = shrink(cfg)
+        assert small["name"] == cfg["name"] and all(small[k] == v for k, v in SMOKE[cfg.get("script", "sft")].items())
+        assert "--eval-limit" in to_flags(small)
