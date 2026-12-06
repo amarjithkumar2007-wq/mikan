@@ -87,7 +87,11 @@ def quantize(name: str, base: str, adapter: str, revision: str, kind: str, calib
 
     models.reload()  # an adapter may have been copied into the Volume (``/models/adapters/...``)
     t0 = time.time()
-    tok = AutoTokenizer.from_pretrained(adapter, revision=revision)  # carries the training chat template
+    try:
+        tok = AutoTokenizer.from_pretrained(adapter, revision=revision)  # carries the training chat template
+    except AttributeError:  # saved by transformers 5 (extra_special_tokens as a list; the tokens are also in
+        # added_tokens_decoder), which this pinned transformers 4.56 cannot read: drop the redundant list
+        tok = AutoTokenizer.from_pretrained(adapter, revision=revision, extra_special_tokens={})
     model = AutoModelForCausalLM.from_pretrained(base, torch_dtype=torch.bfloat16, device_map="cuda")
     model = PeftModel.from_pretrained(model, adapter, revision=revision).merge_and_unload()
     merged = f"/models/{name}-bf16"
