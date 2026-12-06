@@ -94,6 +94,12 @@ def test_gguf_prompt_and_label_grammar():
 
     assert render("S", "hi") == ("<|im_start|>system\nS<|im_end|>\n<|im_start|>user\nhi<|im_end|>\n"
                                  "<|im_start|>assistant\n<think>\n\n</think>\n\n")
+    assert render("S", "hi", think_block=False) == ("<|im_start|>system\nS<|im_end|>\n<|im_start|>user\nhi<|im_end|>\n"
+                                                    "<|im_start|>assistant\n")
+    from mikan.serve.gguf import has_think_block
+
+    assert has_think_block("Qwen/Qwen3-0.6B") and not has_think_block("HuggingFaceTB/SmolLM2-1.7B-Instruct")
+    assert plan.out_dir({}) == plan.OUT and plan.out_dir({"out": "runs/x"}) == plan.REPO / "runs/x"
     assert labels_gbnf(["a_b", 'say "x"', "back\\slash"]) == 'root ::= "a_b" | "say \\"x\\"" | "back\\\\slash"\n'
     plan.check_eval_allowed("x", "q4_k_m", "val", Path("/nonexistent"))
 

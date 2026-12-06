@@ -24,6 +24,11 @@ def load_config(path: Path = CONFIG) -> dict:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
+def out_dir(cfg: dict) -> Path:
+    """Where a plan's runs go: its ``"out"`` (repo-relative), else ``runs/phase4``."""
+    return REPO / cfg["out"] if "out" in cfg else OUT
+
+
 def _lines(path: Path) -> list[str]:
     return [x.strip() for x in Path(path).read_text(encoding="utf-8").splitlines() if x.strip()]
 
