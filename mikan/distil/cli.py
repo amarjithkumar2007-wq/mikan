@@ -92,8 +92,10 @@ def build_parser() -> argparse.ArgumentParser:
     g.set_defaults(func=_cmd_logs)
 
     from ..route.cli import add_parser as add_route_parser
+    from ..monitor.cli import add_parser as add_monitor_parser
 
     add_route_parser(sub)
+    add_monitor_parser(sub)
 
     r = sub.add_parser("golden", help="golden-set tools")
     rs = r.add_subparsers(dest="golden_cmd", required=True)
