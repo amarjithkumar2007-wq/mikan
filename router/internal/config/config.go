@@ -10,9 +10,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/mikan-research/mikan/router/internal/route"
@@ -43,6 +45,13 @@ type Breaker struct {
 	CooldownMS int `json:"cooldown_ms"` // how long it stays open before one trial call
 }
 
+type Shadow struct {
+	Rate      float64 `json:"rate"`                 // share [0, 1] of eligible requests shadow-sampled for monitoring
+	LogPath   string  `json:"log_path,omitempty"`   // JSONL path for scrubbed (input, student, api) shadow pairs
+	TimeoutMS int     `json:"timeout_ms,omitempty"` // async shadow upstream call timeout (default: upstream.timeout_ms)
+	MaxQueue  int     `json:"max_queue,omitempty"`  // bounded async queue size (default: 256)
+}
+
 type Config struct {
 	Listen       string     `json:"listen"`
 	Task         route.Task `json:"task"`
@@ -50,6 +59,7 @@ type Config struct {
 	Student      Student    `json:"student"`
 	Upstream     Upstream   `json:"upstream"`
 	Breaker      Breaker    `json:"breaker"`
+	Shadow       Shadow     `json:"shadow,omitempty"`
 	MaxBodyBytes int64      `json:"max_body_bytes"`
 	Provenance   any        `json:"provenance,omitempty"` // hashes of the task config and route file it was built from
 }
@@ -57,6 +67,7 @@ type Config struct {
 func (s Student) Timeout() time.Duration  { return time.Duration(s.TimeoutMS) * time.Millisecond }
 func (u Upstream) Timeout() time.Duration { return time.Duration(u.TimeoutMS) * time.Millisecond }
 func (b Breaker) Cooldown() time.Duration { return time.Duration(b.CooldownMS) * time.Millisecond }
+func (s Shadow) Timeout() time.Duration   { return time.Duration(s.TimeoutMS) * time.Millisecond }
 
 // Load reads the file, applies environment overrides and defaults, and validates the result.
 func Load(path string) (*Config, error) {
@@ -77,14 +88,22 @@ func Load(path string) (*Config, error) {
 
 func (c *Config) applyEnv(get func(string) string) error {
 	set := map[string]*string{
-		"MIKAN_ROUTER_LISTEN": &c.Listen,
-		"MIKAN_STUDENT_URL":   &c.Student.URL,
-		"MIKAN_UPSTREAM_URL":  &c.Upstream.URL,
+		"MIKAN_ROUTER_LISTEN":   &c.Listen,
+		"MIKAN_STUDENT_URL":     &c.Student.URL,
+		"MIKAN_UPSTREAM_URL":    &c.Upstream.URL,
+		"MIKAN_SHADOW_LOG_PATH": &c.Shadow.LogPath,
 	}
 	for k, p := range set {
 		if v := get(k); v != "" {
 			*p = v
 		}
+	}
+	if v := get("MIKAN_SHADOW_RATE"); v != "" {
+		f, err := strconv.ParseFloat(v, 64)
+		if err != nil {
+			return fmt.Errorf("MIKAN_SHADOW_RATE: %w", err)
+		}
+		c.Shadow.Rate = f
 	}
 	ints := map[string]*int{
 		"MIKAN_STUDENT_TIMEOUT_MS":   &c.Student.TimeoutMS,
@@ -125,6 +144,12 @@ func (c *Config) defaults() {
 	if c.Breaker.CooldownMS == 0 {
 		c.Breaker.CooldownMS = 10000
 	}
+	if c.Shadow.TimeoutMS == 0 {
+		c.Shadow.TimeoutMS = c.Upstream.TimeoutMS
+	}
+	if c.Shadow.MaxQueue == 0 {
+		c.Shadow.MaxQueue = 256
+	}
 	if c.MaxBodyBytes == 0 {
 		c.MaxBodyBytes = 1 << 20
 	}
@@ -152,6 +177,15 @@ func (c *Config) Validate() error {
 	}
 	if c.Student.TimeoutMS < 0 || c.Upstream.TimeoutMS < 0 || c.Breaker.Failures < 1 {
 		return errors.New("timeouts must be positive and breaker.failures at least 1")
+	}
+	if math.IsNaN(c.Shadow.Rate) || c.Shadow.Rate < 0 || c.Shadow.Rate > 1 {
+		return errors.New("shadow.rate must be between 0 and 1")
+	}
+	if c.Shadow.Rate > 0 && strings.TrimSpace(c.Shadow.LogPath) == "" {
+		return errors.New("shadow.log_path is required when shadow.rate > 0")
+	}
+	if c.Shadow.TimeoutMS < 0 || c.Shadow.MaxQueue < 1 {
+		return errors.New("shadow.timeout_ms must be non-negative and shadow.max_queue at least 1")
 	}
 	return nil
 }

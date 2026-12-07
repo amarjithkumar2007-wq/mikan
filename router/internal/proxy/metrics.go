@@ -40,6 +40,9 @@ func NewMetrics() *Metrics {
 	m.help["mikan_router_request_duration_seconds"] = "End-to-end request latency by route."
 	m.help["mikan_router_student_duration_seconds"] = "Student call latency."
 	m.help["mikan_router_breaker_open"] = "1 while the student circuit breaker is open or half-open."
+	m.help["mikan_router_shadow_sampled_total"] = "Requests selected for shadow monitoring by route."
+	m.help["mikan_router_shadow_written_total"] = "Scrubbed shadow pairs written to the shadow log."
+	m.help["mikan_router_shadow_dropped_total"] = "Shadow samples dropped by reason and route."
 	return m
 }
 

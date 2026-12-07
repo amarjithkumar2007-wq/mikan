@@ -57,9 +57,10 @@ func main() {
 		log.Error("tracing", "error", err.Error())
 		os.Exit(2)
 	}
+	proxySrv := proxy.New(cfg, log)
 	srv := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           proxy.New(cfg, log).Handler(),
+		Handler:           proxySrv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		IdleTimeout:       120 * time.Second,
@@ -75,6 +76,7 @@ func main() {
 	case err := <-errc:
 		if !errors.Is(err, http.ErrServerClosed) {
 			log.Error("serve", "error", err.Error())
+			closeWithin(proxySrv, 5*time.Second)
 			os.Exit(1)
 		}
 	case s := <-sig:
@@ -83,9 +85,17 @@ func main() {
 		defer cancel()
 		srv.Shutdown(ctx) // finish in-flight requests (streams included) before exiting
 	}
+	closeWithin(proxySrv, 10*time.Second)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	shutdownTracing(ctx)
+}
+
+// closeWithin drains the shadow queue for at most d, so that shutdown stays inside the pod's grace period.
+func closeWithin(s *proxy.Server, d time.Duration) {
+	ctx, cancel := context.WithTimeout(context.Background(), d)
+	defer cancel()
+	s.Close(ctx)
 }
 
 func envOr(k, def string) string {

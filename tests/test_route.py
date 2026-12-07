@@ -166,8 +166,10 @@ def test_cli_config_for_json_task(tmp_path):
     assert main([
         "route", "config", "--task", str(tmp_path / "task.yaml"), "--route", str(tmp_path / "route.json"),
         "--student-url", "http://s:8000/v1", "--student-model", "m", "--upstream-url", "https://api.example.com/v1",
+        "--shadow-rate", "0.1", "--shadow-log", str(tmp_path / "shadow.jsonl"),
         "--out", str(tmp_path / "router.json"),
     ]) == 0
     cfg = json.loads((tmp_path / "router.json").read_text())
     assert cfg["task"] == {"kind": "json", "schema": schema}
     assert cfg["student"]["structured_outputs"] == {"json": schema}
+    assert cfg["shadow"] == {"rate": 0.1, "log_path": str(tmp_path / "shadow.jsonl")}

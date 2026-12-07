@@ -45,6 +45,7 @@ type Server struct {
 	student  *http.Client
 	upstream *http.Client
 	breaker  *Breaker
+	shadow   *shadowSampler
 	Metrics  *Metrics
 	log      *slog.Logger
 	tracer   trace.Tracer
@@ -78,6 +79,7 @@ func New(cfg *config.Config, log *slog.Logger) *Server {
 		stops:    map[string]bool{},
 		sleep:    sleepCtx,
 	}
+	s.shadow = newShadowSampler(cfg, s.upstream, s.Metrics, log)
 	for _, t := range cfg.Student.StopTokens {
 		s.stops[t] = true
 	}
@@ -88,6 +90,11 @@ func New(cfg *config.Config, log *slog.Logger) *Server {
 		return 0
 	})
 	return s
+}
+
+// Close flushes and stops background workers such as the shadow sampler, until ctx is done at the latest.
+func (s *Server) Close(ctx context.Context) {
+	s.shadow.close(ctx)
 }
 
 // Handler returns the HTTP routes: the chat endpoint, health, readiness and metrics.
@@ -196,10 +203,43 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		o.route, o.status = route.Student, http.StatusOK
 		model, _ := req["model"].(string)
 		s.answer(w, req, stream, model, d, reply.usage)
+		if s.shadow.shouldSample() {
+			s.shadow.enqueue(shadowJob{
+				requestID:   id,
+				routeLabel:  route.Student,
+				valid:       d.Valid,
+				score:       d.Score,
+				text:        route.StudentInput(req, s.cfg.Student.InputPrefix, s.cfg.Student.InputSuffix),
+				studentPred: studentShadowPred(d, reply.content),
+				reqBody:     nonStreamBody(req),
+				authHeader:  r.Header.Get("Authorization"),
+				orgHeader:   r.Header.Get("OpenAI-Organization"),
+				projHeader:  r.Header.Get("OpenAI-Project"),
+			})
+		}
 		return
 	}
 	o.route = route.Upstream
-	o.status, o.upstreamAttempt = s.forward(ctx, w, r, body, route.Upstream)
+	sampled := s.shadow.shouldSample()
+	var capBody []byte
+	var capType string
+	o.status, o.upstreamAttempt, capType, capBody = s.forwardCapture(ctx, w, r, body, route.Upstream, sampled)
+	if sampled {
+		if apiPred, ok := extractUpstreamContent(capType, capBody); ok && o.status == http.StatusOK {
+			s.shadow.enqueue(shadowJob{
+				requestID:   id,
+				routeLabel:  route.Upstream,
+				valid:       d.Valid,
+				score:       d.Score,
+				text:        route.StudentInput(req, s.cfg.Student.InputPrefix, s.cfg.Student.InputSuffix),
+				studentPred: studentShadowPred(d, reply.content),
+				apiPred:     apiPred,
+				hasAPIPred:  true,
+			})
+		} else {
+			s.shadow.drop("bad_response", route.Upstream)
+		}
+	}
 }
 
 type studentReply struct {
@@ -348,9 +388,17 @@ func retryable(status int) bool {
 		status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout || status == http.StatusInternalServerError
 }
 
-// forward sends the client's original request to the upstream API and relays the response (streams included).
-// Retries happen only before anything is written to the client. Returns the status and the attempts made.
+// forward is forwardCapture without keeping the response.
 func (s *Server) forward(ctx context.Context, w http.ResponseWriter, r *http.Request, body []byte, label string) (int, int) {
+	status, attempt, _, _ := s.forwardCapture(ctx, w, r, body, label, false)
+	return status, attempt
+}
+
+// forwardCapture sends the client's original request to the upstream API and relays the response (streams included).
+// Retries happen only before anything is written to the client. Returns the status and the attempts made.
+// When capture is true and the upstream responds 200 OK, it retains up to 1 MiB of the response for shadow logging.
+func (s *Server) forwardCapture(ctx context.Context, w http.ResponseWriter, r *http.Request, body []byte, label string,
+	capture bool) (int, int, string, []byte) {
 	ctx, span := s.tracer.Start(ctx, "router.upstream", trace.WithSpanKind(trace.SpanKindClient))
 	defer span.End()
 	up := s.cfg.Upstream
@@ -361,7 +409,7 @@ func (s *Server) forward(ctx context.Context, w http.ResponseWriter, r *http.Req
 		hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(up.URL, "/")+chatPath, bytes.NewReader(body))
 		if err != nil {
 			writeError(w, http.StatusBadGateway, "bad upstream URL")
-			return http.StatusBadGateway, attempt
+			return http.StatusBadGateway, attempt, "", nil
 		}
 		hreq.Header.Set("Content-Type", "application/json")
 		if up.APIKeyEnv != "" {
@@ -385,7 +433,7 @@ func (s *Server) forward(ctx context.Context, w http.ResponseWriter, r *http.Req
 				s.Metrics.Inc("mikan_router_upstream_responses_total", "class", "error")
 				span.SetStatus(codes.Error, "upstream unreachable")
 				writeError(w, http.StatusBadGateway, "upstream unreachable")
-				return http.StatusBadGateway, attempt
+				return http.StatusBadGateway, attempt, "", nil
 			}
 			break
 		}
@@ -400,7 +448,7 @@ func (s *Server) forward(ctx context.Context, w http.ResponseWriter, r *http.Req
 		s.Metrics.Inc("mikan_router_upstream_retries_total")
 		if s.sleep(ctx, wait) != nil {
 			writeError(w, http.StatusGatewayTimeout, "client went away")
-			return http.StatusGatewayTimeout, attempt
+			return http.StatusGatewayTimeout, attempt, "", nil
 		}
 	}
 	defer resp.Body.Close()
@@ -414,9 +462,15 @@ func (s *Server) forward(ctx context.Context, w http.ResponseWriter, r *http.Req
 	w.WriteHeader(resp.StatusCode)
 	flusher, _ := w.(http.Flusher)
 	buf := make([]byte, 16<<10)
+	var capBuf bytes.Buffer
+	const maxCap = 1 << 20
 	for {
 		n, err := resp.Body.Read(buf)
 		if n > 0 {
+			if capture && resp.StatusCode == http.StatusOK && capBuf.Len() < maxCap {
+				rem := maxCap - capBuf.Len()
+				capBuf.Write(buf[:min(n, rem)])
+			}
 			if _, werr := w.Write(buf[:n]); werr != nil {
 				break
 			}
@@ -431,7 +485,7 @@ func (s *Server) forward(ctx context.Context, w http.ResponseWriter, r *http.Req
 	if resp.StatusCode >= 500 {
 		span.SetStatus(codes.Error, resp.Status)
 	}
-	return resp.StatusCode, attempt
+	return resp.StatusCode, attempt, resp.Header.Get("Content-Type"), capBuf.Bytes()
 }
 
 // backoff is exponential with full jitter: up to 200 ms, 400 ms, 800 ms ... capped at 5 s.

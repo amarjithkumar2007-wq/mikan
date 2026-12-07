@@ -135,6 +135,12 @@ def cmd_config(args: argparse.Namespace) -> int:
     if args.ingest:
         w = json.loads(Path(args.ingest).read_text(encoding="utf-8")).get("wrapper_stripped") or {}
         prefix, suffix = w.get("prefix", ""), w.get("suffix", "")
+    if args.shadow_rate < 0 or args.shadow_rate > 1:
+        print("error: --shadow-rate must be between 0 and 1")
+        return 2
+    if args.shadow_rate > 0 and not args.shadow_log:
+        print("error: --shadow-log is required when --shadow-rate > 0")
+        return 2
     cfg = {
         "listen": args.listen,
         "task": task_schema(task),
@@ -144,6 +150,7 @@ def cmd_config(args: argparse.Namespace) -> int:
                     "input_prefix": prefix, "input_suffix": suffix},
         "upstream": {"url": args.upstream_url, "max_retries": 2,
                      **({"api_key_env": args.upstream_key_env} if args.upstream_key_env else {})},
+        **({"shadow": {"rate": args.shadow_rate, "log_path": str(args.shadow_log)}} if args.shadow_rate > 0 else {}),
         "provenance": {"task": str(args.task), "task_sha256": task.sha256, "route": str(args.route),
                        "route_sha256": file_sha256(args.route), "score_source": route.get("score_source")},
     }
@@ -186,6 +193,8 @@ def add_parser(sub) -> None:
     g.add_argument("--upstream-url", required=True, help="OpenAI-compatible base URL of the API")
     g.add_argument("--upstream-key-env", help="env var holding the API key (default: pass the client's key on)")
     g.add_argument("--stop-tokens", default="<|im_end|>,<|endoftext|>", help="trailing tokens not scored")
+    g.add_argument("--shadow-rate", type=float, default=0.0, help="share of eligible calls shadow-sampled to --shadow-log")
+    g.add_argument("--shadow-log", type=Path, help="JSONL log path for scrubbed shadow pairs")
     g.add_argument("--listen", default=":8080")
     g.add_argument("--out", required=True, type=Path)
     g.add_argument("--force", action="store_true")
