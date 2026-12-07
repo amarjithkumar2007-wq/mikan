@@ -48,6 +48,19 @@ worse.
 - **One look at golden.** Checkpoints and prompts are chosen on val, so the golden test is run once per model and
   needs no correction for multiple looks.
 
+## Monitoring after deployment
+
+`mikan monitor` compares the student's answers with the API's on sampled live calls. `--alpha` bounds the chance of any
+false alarm over the life of one log, however often it is run:
+
+- **Agreement** (a quarter of alpha each for the student alone and the routed system): e-processes testing whether
+  disagreement exceeds its baseline, which is valid at every look. A new one starts every 50 samples and they are
+  averaged with fixed weights, so a late change is found without waiting for it to outweigh the healthy history.
+- **Drift** (half of alpha): each complete window of samples is tested once against the reference, for input wording,
+  input length and output mix. The budget is divided over the planned number of windows.
+- **Baseline:** the disagreement measured at calibration, raised to its upper confidence bound. Delta is an accuracy
+  margin and is never used as a disagreement rate.
+
 ## What a report contains
 
 1. Task, margin, golden-set size, label source, and the SHA-256 of the task config

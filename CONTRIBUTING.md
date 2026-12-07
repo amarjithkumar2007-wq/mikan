@@ -138,6 +138,14 @@ uv run mikan route config --task tasks/banking77.yaml --route <route>/route.json
 - **One rule, two languages:** `mikan/route/rule.py` and `router/internal/route` must agree exactly. The contract
   fixtures in `router/testdata` are generated from the Python rule (`uv run python -m mikan.route.fixtures`) and
   checked by both test suites; change both together and regenerate. Go tests: `cd router && go test ./...`.
+- **Monitoring (`mikan monitor`):** `mikan route config --shadow-rate ... --shadow-log ...` makes the router log scrubbed
+  student and API answers for a share of calls, asking the API in the background where the student answered. Then
+  `uv run mikan monitor --task ... --route ... --shadow ... --ref ... --ref-preds ... --out ...` tests for falling agreement
+  and for drift, and writes `refresh_logs.jsonl` for `mikan distil` on an alarm. `--alpha` bounds the chance of any false
+  alarm over the life of a log, so run it as often as you like, but keep `--alpha`, `--window` and `--max-windows` fixed,
+  and start a new log after a retrain.
+- **One scrubber, two languages:** `mikan/scrub` and `router/internal/scrub` must agree too; after a change, regenerate
+  their fixtures with `uv run python -m mikan.scrub.fixtures`.
 
 ## Adding a task
 

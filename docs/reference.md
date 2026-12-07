@@ -27,7 +27,9 @@ With `power --json`, stdout contains one JSON object with the inputs and power e
 |---|---|---|
 | `mikan route calibrate` | Choose the aggregate and threshold on calibration items; writes a frozen route file (refuses to overwrite) | `--task`, `--scored`, `--teacher`, `--target` (default δ/2), `--aggregates`, `--score-source`, `--out` |
 | `mikan route report` | Pre-registered test of student + fallback on golden, beside the student alone; escalation share and cost | `--task`, `--gold`, `--teacher`, `--scored`, `--route`, `--student-cost`, `--api-cost`, `--out` |
-| `mikan route config` | Router config (`router.json`) from the frozen task and route file, student prompt, constraint and wrapper lines | `--task`, `--route`, `--data`, `--ingest`, `--student-url`, `--student-model`, `--upstream-url`, `--upstream-key-env`, `--stop-tokens`, `--listen`, `--out`, `--force` |
+| `mikan route config` | Router config (`router.json`) from the frozen task and route file, student prompt, constraint and wrapper lines | `--task`, `--route`, `--data`, `--ingest`, `--student-url`, `--student-model`, `--upstream-url`, `--upstream-key-env`, `--stop-tokens`, `--shadow-rate`, `--shadow-log`, `--listen`, `--out`, `--force` |
+| `mikan monitor` | Check scrubbed shadow logs (`shadow.jsonl`) for sequential agreement drop and input/output drift | `--task`, `--shadow`, `--ref`, `--ref-preds`, `--route`, `--baseline`, `--system-baseline`, `--alpha`, `--window`, `--max-windows`, `--permutations`, `--seed`, `--out`, `--always-refresh`, `--fail-on-alert` |
+| `python -m mikan.scrub.fixtures` | Regenerate the Python/Go scrubber fixtures in `router/internal/scrub/testdata` | `--out` |
 | `python -m mikan.route.fixtures` | Regenerate the Python/Go contract fixtures in `router/testdata` | `--out` |
 | `mikan-router` (Go, `router/`) | OpenAI-compatible student-first proxy | `-config` (or `MIKAN_ROUTER_CONFIG`), `-check`, `-version` |
 
@@ -84,7 +86,9 @@ Routing files:
 |---|---|
 | scored answers (`<split>_scored.jsonl`) | `{"id", "pred", "token_logprobs": [...]}`, the answer's tokens without the end-of-turn token; `score_meta.json` beside it records the model, adapter and score source |
 | route file (`route.json`) | `aggregate`, `threshold`, `target_disagreement`, `calibration` (n, valid share, kept and escalated shares, disagreements), `per_aggregate` curves, `task_sha256`, `calibration_scored_sha256`, `score_source` |
-| router config (`router.json`) | `listen`, `task` (`kind` with `labels`, `intents` and `slot_types`, or `schema`), `route` (`aggregate`, `threshold`), `student` (`url`, `model`, `system`, `max_tokens`, `timeout_ms`, `structured_outputs`, `stop_tokens`, `input_prefix`, `input_suffix`, `api_key_env`), `upstream` (`url`, `timeout_ms`, `max_retries`, `api_key_env`), `breaker` (`failures`, `cooldown_ms`), `max_body_bytes`, `provenance` |
+| router config (`router.json`) | `listen`, `task` (`kind` with `labels`, `intents` and `slot_types`, or `schema`), `route` (`aggregate`, `threshold`), `student` (`url`, `model`, `system`, `max_tokens`, `timeout_ms`, `structured_outputs`, `stop_tokens`, `input_prefix`, `input_suffix`, `api_key_env`), `upstream` (`url`, `timeout_ms`, `max_retries`, `api_key_env`), `breaker` (`failures`, `cooldown_ms`), `shadow` (`rate`, `log_path`, `timeout_ms`, `max_queue`), `max_body_bytes`, `provenance` |
+| shadow log (`shadow.jsonl`) | `ts`, `request_id`, `route`, `valid`, `score`, `text`, `student_pred`, `api_pred`, `pii_scrubbed` (written by `mikan-router` after regex PII scrubbing) |
+| monitor outputs | `monitor.json`, `monitor.md` (agreement e-processes, and drift checks per window of samples), and `refresh_logs.jsonl` (`{"input", "output"}` when triggered) |
 | contract fixture (`router/testdata/*.json`) | `name`, `task`, `route`, `input_prefix`, `input_suffix`, `request`, `student` (`content`, `logprobs`), `expect` (`bypass`, `student_input`, `answer`, `valid`, `score`, `route`) |
 
 The rule: a call bypasses the student if it has tools, `n > 1`, no messages, a last message not from the user, or
@@ -92,7 +96,8 @@ no text in it. Otherwise the student gets its own prompt and the last user messa
 answer is post-processed as in evaluation (first line for labels) and kept when it is valid and the aggregate of
 its token log-probabilities, summed left to right, is at least the threshold (no tokens scores −∞). Environment
 overrides for the router: `MIKAN_ROUTER_LISTEN`, `MIKAN_STUDENT_URL`, `MIKAN_UPSTREAM_URL`,
-`MIKAN_STUDENT_TIMEOUT_MS`, `MIKAN_UPSTREAM_TIMEOUT_MS`, `MIKAN_UPSTREAM_MAX_RETRIES`; the rule, schema and prompt
+`MIKAN_STUDENT_TIMEOUT_MS`, `MIKAN_UPSTREAM_TIMEOUT_MS`, `MIKAN_UPSTREAM_MAX_RETRIES`,
+`MIKAN_SHADOW_RATE`, `MIKAN_SHADOW_LOG_PATH`; the rule, schema and prompt
 come only from the file. Responses carry `X-Mikan-Route` (`student`, `upstream`, `bypass`, `upstream_fallback`).
 
 A frame is `{"intent": "<intent>", "slots": [{"type": "<slot type>", "value": "<words from the input>"}, ...]}`.
@@ -159,6 +164,7 @@ mikan/
   scrub/         personal-data scrubbing (regex, optional Presidio)
   distil/        tasks from logs: inference, golden sampling and review, the `mikan distil` driver and CLI
   route/         fallback routing: the rule, scoring, threshold calibration, reports, Go contract fixtures
+  monitor/       sequential agreement testing (e-process), TF-IDF/length/mix drift checks, refresh export, CLI
   frames.py      frame parsing, metrics and GRPO reward
   jsontask.py    general JSON schema validation, canonicalisation, field F1, grounding and GRPO reward
   prompts.py     teacher prompts
