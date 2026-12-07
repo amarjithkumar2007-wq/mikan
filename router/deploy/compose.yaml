@@ -17,7 +17,9 @@ services:
   router:
     build: ..
     ports: ["8080:8080"]
-    volumes: ["./router.json:/etc/mikan/router.json:ro"]
+    volumes:
+      - ./router.json:/etc/mikan/router.json:ro
+      - shadow:/var/lib/mikan   # for --shadow-log /var/lib/mikan/shadow.jsonl
     environment:
       MIKAN_STUDENT_URL: http://student:8000/v1
       # set to pass a server-side key instead of the client's (and name it in router.json: upstream.api_key_env)
@@ -25,3 +27,5 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     depends_on:
       student: {condition: service_healthy}
+volumes:
+  shadow:

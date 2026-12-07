@@ -22,7 +22,7 @@ spec:
         {{- end }}
     spec:
       securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
-      terminationGracePeriodSeconds: 40
+      terminationGracePeriodSeconds: 50
       containers:
         - name: router
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
@@ -31,6 +31,14 @@ spec:
           env:
             - name: MIKAN_ROUTER_LISTEN
               value: ":{{ .Values.service.port }}"
+            {{- if gt (float64 .Values.shadow.rate) 0.0 }}
+            - name: POD_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+            - name: MIKAN_SHADOW_RATE
+              value: {{ .Values.shadow.rate | quote }}
+            - name: MIKAN_SHADOW_LOG_PATH   # one file per pod: appends to a shared file could interleave
+              value: /var/lib/mikan/shadow-$(POD_NAME).jsonl
+            {{- end }}
             {{- range $k, $v := .Values.env }}
             - name: {{ $k }}
               value: {{ $v | quote }}
@@ -53,9 +61,16 @@ spec:
           resources: {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
             - {name: config, mountPath: /etc/mikan, readOnly: true}
+            - {name: shadow, mountPath: /var/lib/mikan}
       volumes:
         - name: config
           configMap: {name: {{ include "mikan-router.configMap" . }}}
+        - name: shadow
+          {{- if .Values.shadow.existingClaim }}
+          persistentVolumeClaim: {claimName: {{ .Values.shadow.existingClaim }}}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector: {{- toYaml . | nindent 8 }}
       {{- end }}

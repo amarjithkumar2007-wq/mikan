@@ -22,6 +22,13 @@ upstreamKey:
   secretKey: api-key
   envName: UPSTREAM_API_KEY
 
+# Shadow sampling for `mikan monitor`: a rate above 0 logs that share of calls, scrubbed, to /var/lib/mikan (the only
+# writable path), one file per pod; pass them all to `mikan monitor --shadow`. Without a claim the log is lost with the
+# pod; with more than one replica the claim must be ReadWriteMany.
+shadow:
+  rate: 0
+  existingClaim: ""
+
 service:
   type: ClusterIP
   port: 8080
@@ -45,6 +52,7 @@ metrics:
 
 podSecurityContext:
   runAsNonRoot: true
+  fsGroup: 65532     # the image's nonroot user, so it can write the shadow volume
   seccompProfile: {type: RuntimeDefault}
 securityContext:
   allowPrivilegeEscalation: false
