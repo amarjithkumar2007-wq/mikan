@@ -136,8 +136,9 @@ def evaluate(model_dir: str, system: str, texts: list[str], constraint: dict | N
 
 
 @app.function(image=gguf_image, cpu=4, memory=16384, volumes=volumes, timeout=60 * 60)
-def gguf_convert(name: str, system: str, texts: list[str], think_block: bool = True) -> dict:
-    """Merged bf16 -> GGUF bf16 -> Q4_K_M; checks the hand-rendered prompt against the tokenizer first."""
+def gguf_convert(name: str, system: str, texts: list[str]) -> dict:
+    """Merged bf16 -> GGUF bf16 -> Q4_K_M; then checks the prompt rendered from the GGUF's own chat template against
+    the tokenizer."""
     import ctypes
     import hashlib
     import importlib.metadata as md
@@ -151,7 +152,6 @@ def gguf_convert(name: str, system: str, texts: list[str], think_block: bool = T
 
     models.reload()
     src = f"/models/{name}-bf16"
-    check_render(AutoTokenizer.from_pretrained(src), system, texts, think_block)
     f16, q4 = f"/tmp/{name}-bf16.gguf", f"/models/{name}-Q4_K_M.gguf"
     t0 = time.time()
     subprocess.run(["python", "/opt/llama.cpp/convert_hf_to_gguf.py", src, "--outtype", "bf16", "--outfile", f16],
@@ -162,6 +162,8 @@ def gguf_convert(name: str, system: str, texts: list[str], think_block: bool = T
     rc = llama_cpp.llama_model_quantize(f16.encode(), q4.encode(), ctypes.byref(params))
     if rc != 0:
         raise RuntimeError(f"llama_model_quantize returned {rc}")
+    llm = llama_cpp.Llama(model_path=q4, vocab_only=True, verbose=False)  # reads the metadata, not the weights
+    check_render(AutoTokenizer.from_pretrained(src), llm, system, texts)
     models.commit()
     sha = hashlib.sha256(open(q4, "rb").read()).hexdigest()
     return {"name": name, "llama_cpp_commit": LLAMA_CPP_COMMIT, "llama_cpp_python": md.version("llama-cpp-python"),
@@ -170,11 +172,10 @@ def gguf_convert(name: str, system: str, texts: list[str], think_block: bool = T
 
 
 @app.function(image=gguf_image, cpu=2, memory=4096, volumes=volumes, timeout=60 * 60)
-def gguf_predict(model_path: str, system: str, texts: list[str], constraint: dict | None, max_tokens: int,
-                 think_block: bool = True) -> dict:
+def gguf_predict(model_path: str, system: str, texts: list[str], constraint: dict | None, max_tokens: int) -> dict:
     from mikan.serve.gguf import load, predict
 
-    return predict(load(model_path, threads=2), system, texts, constraint, max_tokens, think_block)
+    return predict(load(model_path, threads=2), system, texts, constraint, max_tokens)
 
 
 def _bench(gpu: str, model: str, system, texts: list[str], constraint: dict | None, max_tokens: int,
@@ -237,7 +238,6 @@ def main(step: str, only: str = "", split: str = "smoke", variants: str = "w4a16
     from mikan.intake.runs import write_run
     from mikan.serve import plan
     from mikan.train.gen import postprocess
-    from mikan.serve.gguf import has_think_block
     from mikan.train.examples import student_system, task_kind
 
     cfg = plan.load_config(plan.REPO / plan_file)
@@ -289,8 +289,7 @@ def main(step: str, only: str = "", split: str = "smoke", variants: str = "w4a16
         for name in _students(cfg, only):
             texts = [t for sp in ("val", "golden") for t in plan.student_request(cfg, name, sp)["texts"]]
             system = plan.student_request(cfg, name, "smoke")["system"]
-            calls.append((name, gguf_convert.spawn(name, system, texts,
-                                                   has_think_block(cfg["students"][name]["base"]))))
+            calls.append((name, gguf_convert.spawn(name, system, texts)))
         for name, call in calls:
             meta = call.get()
             (out / "gguf" / f"{name}.json").write_text(json.dumps(meta, indent=2) + "\n")
@@ -304,9 +303,8 @@ def main(step: str, only: str = "", split: str = "smoke", variants: str = "w4a16
             plan.check_eval_allowed(name, v, split, out, force)
             req = plan.student_request(cfg, name, split)
             path = f"/models/{name}-Q4_K_M.gguf"
-            think = has_think_block(cfg["students"][name]["base"])
             parts = [gguf_predict.spawn(path, req["system"], req["texts"][i:i + chunk], req["constraint"],
-                                        req["max_tokens"], think) for i in range(0, len(req["texts"]), chunk)]
+                                        req["max_tokens"]) for i in range(0, len(req["texts"]), chunk)]
             calls.append((name, req, parts))
         for name, req, parts in calls:
             kind = task_kind(plan.REPO / cfg["tasks"][cfg["students"][name]["task"]]["data"])
