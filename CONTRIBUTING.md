@@ -71,7 +71,8 @@ student learns to emit from the model's own chat template (`end_of_turn` in `mik
 matches the token generation stops on, and `enable_thinking=False` is passed only when the template declares it
 (`thinking_kwargs`), so templates without a thinking switch, such as SmolLM2's, render unchanged. Two limits remain: the template must accept a system message, which every
 student prompt starts with (Gemma 3, Llama 3.2 and SmolLM2 do; Gemma 2 does not), and GGUF evaluation in
-`mikan/serve/gguf.py` still writes Qwen3's prompt format by hand (#10).
+`mikan/serve/gguf.py` renders the prompt from the chat template stored in the GGUF file, and raises an error if the
+file has none.
 
 ## Distilling from your own API logs
 
